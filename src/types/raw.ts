@@ -29,7 +29,7 @@ export interface RawEffectStyle {
 export interface RawGridStyle {
   id: string;
   name: string;
-  layoutGrids: readonly LayoutGrid[];
+  grids: readonly LayoutGrid[];
 }
 
 export interface RawVariable {
