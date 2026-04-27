@@ -45,25 +45,30 @@ export interface RawVariable {
 export interface RawComponentNode {
   id: string;
   name: string;
-  key: string;
-  type: 'COMPONENT';
-  children?: readonly RawNode[];
+  description?: string;
   componentPropertyDefinitions?: ComponentPropertyDefinitions;
-  fillStyleId?: string;
-  strokeStyleIds?: readonly string[];
-  textStyleId?: string;
-  effectStyleId?: string;
+  children?: readonly any[];
   fills?: readonly Paint[];
   strokes?: readonly Paint[];
   effects?: readonly Effect[];
+  fillStyleId?: string;
+  strokeStyleId?: string;
+  textStyleId?: string;
+  effectStyleId?: string;
+  boundVariables?: Record<string, unknown>;
 }
 
 export interface RawVariantNode {
   id: string;
   name: string;
-  type: 'COMPONENT_SET';
-  children: readonly RawNode[];
-  variantGroupProperties?: Record<string, VariableAlias | VariableAlias>;
+  componentProperties?: ComponentProperties;
+  children?: readonly any[];
+  fills?: readonly Paint[];
+  strokes?: readonly Paint[];
+  effects?: readonly Effect[];
+  fillStyleId?: string;
+  textStyleId?: string;
+  effectStyleId?: string;
 }
 
 export interface RawInstanceNode {
