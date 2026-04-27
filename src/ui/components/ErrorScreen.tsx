@@ -16,7 +16,7 @@ export function ErrorScreen({ message, onRetry }: ErrorScreenProps) {
   const [isHovering, setIsHovering] = React.useState(false);
 
   return (
-    <div style={centerColumnStyle}>
+    <div style={{ ...centerColumnStyle, gap: 20 }}>
       <div style={errorCircleStyle}>✕</div>
       <div style={errorMessageStyle}>{message}</div>
       <button
@@ -24,7 +24,8 @@ export function ErrorScreen({ message, onRetry }: ErrorScreenProps) {
         style={{
           ...buttonStyle,
           ...(isHovering ? buttonHoverStyle : {}),
-          width: 200,
+          width: 160,
+          height: 40,
         }}
         onMouseEnter={() => setIsHovering(true)}
         onMouseLeave={() => setIsHovering(false)}

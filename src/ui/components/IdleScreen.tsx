@@ -3,13 +3,15 @@ import type { GenerationOptions } from '@/types/messages';
 import {
   screenStyle,
   sectionLabelStyle,
-  checkboxRowStyle,
+  exportCardStyle,
+  exportCardHoverStyle,
   checkboxInputStyle,
-  checkboxLabelStyle,
+  exportCardContentStyle,
+  exportCardTitleStyle,
+  exportCardDescriptionStyle,
   buttonStyle,
   buttonHoverStyle,
   buttonDisabledStyle,
-  colors,
 } from '../styles';
 
 interface IdleScreenProps {
@@ -19,7 +21,33 @@ interface IdleScreenProps {
   onGenerate: () => void;
 }
 
+const exportOptions = [
+  {
+    key: 'exportJson' as const,
+    title: 'JSON',
+    description: 'Export design system as structured JSON data for programmatic access',
+  },
+  {
+    key: 'exportMarkdown' as const,
+    title: 'Markdown',
+    description: 'Export design system as readable Markdown documentation',
+  },
+  {
+    key: 'exportHtml' as const,
+    title: 'HTML',
+    description: 'Export design system as interactive HTML page',
+  },
+  {
+    key: 'exportFigmaPage' as const,
+    title: 'Figma Page',
+    description: 'Create a new Figma page with design system documentation',
+  },
+];
+
 export function IdleScreen({ selectionCount, options, onOptionsChange, onGenerate }: IdleScreenProps) {
+  const [hoveredCard, setHoveredCard] = React.useState<string | null>(null);
+  const [isHovering, setIsHovering] = React.useState(false);
+
   const handleOptionChange = (key: keyof GenerationOptions) => {
     onOptionsChange({
       ...options,
@@ -28,62 +56,34 @@ export function IdleScreen({ selectionCount, options, onOptionsChange, onGenerat
   };
 
   const canGenerate = selectionCount > 0;
-  const [isHovering, setIsHovering] = React.useState(false);
 
   return (
     <div style={screenStyle}>
-      <div style={sectionLabelStyle}>Export options</div>
+      <div style={sectionLabelStyle}>EXPORT OPTIONS</div>
 
-      <div style={checkboxRowStyle}>
-        <input
-          type="checkbox"
-          id="opt-json"
-          checked={options.exportJson}
-          onChange={() => handleOptionChange('exportJson')}
-          style={checkboxInputStyle}
-        />
-        <label htmlFor="opt-json" style={checkboxLabelStyle}>
-          JSON
-        </label>
-      </div>
-
-      <div style={checkboxRowStyle}>
-        <input
-          type="checkbox"
-          id="opt-markdown"
-          checked={options.exportMarkdown}
-          onChange={() => handleOptionChange('exportMarkdown')}
-          style={checkboxInputStyle}
-        />
-        <label htmlFor="opt-markdown" style={checkboxLabelStyle}>
-          Markdown
-        </label>
-      </div>
-
-      <div style={checkboxRowStyle}>
-        <input
-          type="checkbox"
-          id="opt-html"
-          checked={options.exportHtml}
-          onChange={() => handleOptionChange('exportHtml')}
-          style={checkboxInputStyle}
-        />
-        <label htmlFor="opt-html" style={checkboxLabelStyle}>
-          HTML
-        </label>
-      </div>
-
-      <div style={checkboxRowStyle}>
-        <input
-          type="checkbox"
-          id="opt-figma"
-          checked={options.exportFigmaPage}
-          onChange={() => handleOptionChange('exportFigmaPage')}
-          style={checkboxInputStyle}
-        />
-        <label htmlFor="opt-figma" style={checkboxLabelStyle}>
-          Figma Page
-        </label>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {exportOptions.map((option) => (
+          <label
+            key={option.key}
+            style={{
+              ...(hoveredCard === option.key ? exportCardHoverStyle : exportCardStyle),
+              cursor: 'pointer',
+            }}
+            onMouseEnter={() => setHoveredCard(option.key)}
+            onMouseLeave={() => setHoveredCard(null)}
+          >
+            <input
+              type="checkbox"
+              checked={options[option.key]}
+              onChange={() => handleOptionChange(option.key)}
+              style={checkboxInputStyle}
+            />
+            <div style={exportCardContentStyle}>
+              <div style={exportCardTitleStyle}>{option.title}</div>
+              <div style={exportCardDescriptionStyle}>{option.description}</div>
+            </div>
+          </label>
+        ))}
       </div>
 
       <button
@@ -95,7 +95,7 @@ export function IdleScreen({ selectionCount, options, onOptionsChange, onGenerat
           ...(canGenerate ? {} : buttonDisabledStyle),
           marginTop: 8,
           width: '100%',
-          height: 36,
+          height: 40,
         }}
         onMouseEnter={() => setIsHovering(true)}
         onMouseLeave={() => setIsHovering(false)}

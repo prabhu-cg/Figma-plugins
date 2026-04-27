@@ -16,6 +16,7 @@ import {
   subScoreBarStyle,
   subScoreBarFillStyle,
   exportRowStyle,
+  exportRowLastStyle,
   exportLabelStyle,
 } from '../styles';
 
@@ -115,93 +116,34 @@ export function CompleteScreen({ result, onNavigateToPage, onReset }: CompleteSc
     </div>
   );
 
-  const renderExportTab = () => (
-    <div style={tabContentStyle}>
-      {exports.json && (
-        <div style={exportRowStyle}>
-          <span style={exportLabelStyle}>JSON</span>
-          <button
-            onClick={() => downloadFile(exports.json!, 'design-system.json', 'application/json')}
-            style={{
-              ...ghostButtonStyle,
-              ...(isDownloadHovering === 'json'
-                ? { borderColor: colors.textPrimary, color: colors.textPrimary }
-                : {}),
-              padding: '6px 12px',
-              fontSize: 11,
-            }}
-            onMouseEnter={() => setIsDownloadHovering('json')}
-            onMouseLeave={() => setIsDownloadHovering(null)}
-          >
-            Download
-          </button>
-        </div>
-      )}
+  const renderExportTab = () => {
+    const exportItems = [
+      exports.json && { key: 'json', label: 'JSON', action: () => downloadFile(exports.json!, 'design-system.json', 'application/json') },
+      exports.markdown && { key: 'md', label: 'Markdown', action: () => downloadFile(exports.markdown!, 'design-system.md', 'text/markdown') },
+      exports.html && { key: 'html', label: 'HTML', action: () => downloadFile(exports.html!, 'design-system.html', 'text/html') },
+      exports.figmaPageId && { key: 'figma', label: 'Figma Page', action: () => onNavigateToPage(exports.figmaPageId!) },
+    ].filter(Boolean) as Array<{ key: string; label: string; action: () => void }>;
 
-      {exports.markdown && (
-        <div style={exportRowStyle}>
-          <span style={exportLabelStyle}>Markdown</span>
-          <button
-            onClick={() => downloadFile(exports.markdown!, 'design-system.md', 'text/markdown')}
-            style={{
-              ...ghostButtonStyle,
-              ...(isDownloadHovering === 'md'
-                ? { borderColor: colors.textPrimary, color: colors.textPrimary }
-                : {}),
-              padding: '6px 12px',
-              fontSize: 11,
-            }}
-            onMouseEnter={() => setIsDownloadHovering('md')}
-            onMouseLeave={() => setIsDownloadHovering(null)}
-          >
-            Download
-          </button>
-        </div>
-      )}
-
-      {exports.html && (
-        <div style={exportRowStyle}>
-          <span style={exportLabelStyle}>HTML</span>
-          <button
-            onClick={() => downloadFile(exports.html!, 'design-system.html', 'text/html')}
-            style={{
-              ...ghostButtonStyle,
-              ...(isDownloadHovering === 'html'
-                ? { borderColor: colors.textPrimary, color: colors.textPrimary }
-                : {}),
-              padding: '6px 12px',
-              fontSize: 11,
-            }}
-            onMouseEnter={() => setIsDownloadHovering('html')}
-            onMouseLeave={() => setIsDownloadHovering(null)}
-          >
-            Download
-          </button>
-        </div>
-      )}
-
-      {exports.figmaPageId && (
-        <div style={exportRowStyle}>
-          <span style={exportLabelStyle}>Figma Page</span>
-          <button
-            onClick={() => onNavigateToPage(exports.figmaPageId!)}
-            style={{
-              ...ghostButtonStyle,
-              ...(isDownloadHovering === 'figma'
-                ? { borderColor: colors.textPrimary, color: colors.textPrimary }
-                : {}),
-              padding: '6px 12px',
-              fontSize: 11,
-            }}
-            onMouseEnter={() => setIsDownloadHovering('figma')}
-            onMouseLeave={() => setIsDownloadHovering(null)}
-          >
-            Open
-          </button>
-        </div>
-      )}
-    </div>
-  );
+    return (
+      <div style={tabContentStyle}>
+        {exportItems.map((item, i) => (
+          <div key={item.key} style={i === exportItems.length - 1 ? exportRowLastStyle : exportRowStyle}>
+            <span style={exportLabelStyle}>{item.label}</span>
+            <button
+              onClick={item.action}
+              style={{
+                ...ghostButtonStyle,
+                padding: '6px 12px',
+                fontSize: 12,
+              }}
+            >
+              {item.key === 'figma' ? 'Open' : 'Download'}
+            </button>
+          </div>
+        ))}
+      </div>
+    );
+  };
 
   const renderTabContent = () => {
     switch (activeTab) {

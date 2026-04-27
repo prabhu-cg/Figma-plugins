@@ -13,19 +13,21 @@ export function GeneratingScreen({ step, percent, onCancel }: GeneratingScreenPr
   const [isHovering, setIsHovering] = React.useState(false);
 
   return (
-    <div style={screenStyle}>
+    <div style={{ ...screenStyle, justifyContent: 'center', gap: 20 }}>
       <div style={stepLabelStyle}>{STEP_LABELS[step]}</div>
 
-      <ProgressBar percent={percent} />
+      <div style={{ width: '100%', maxWidth: 200 }}>
+        <ProgressBar percent={percent} />
+      </div>
 
       <button
         onClick={onCancel}
         style={{
           ...ghostButtonStyle,
-          ...(isHovering ? { borderColor: colors.textPrimary, color: colors.textPrimary } : {}),
+          ...(isHovering ? { borderColor: colors.textSecondary, color: colors.textPrimary } : {}),
           width: '100%',
-          height: 36,
-          marginTop: 8,
+          maxWidth: 200,
+          height: 40,
         }}
         onMouseEnter={() => setIsHovering(true)}
         onMouseLeave={() => setIsHovering(false)}

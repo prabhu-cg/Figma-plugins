@@ -1,18 +1,22 @@
 import type { ProgressStep } from '@/types/messages';
 
+// Figma native design palette
 export const colors = {
-  bg: '#1e1e1e',
-  surface: '#2c2c2c',
-  border: '#3d3d3d',
+  bg: '#ffffff',
+  surface: '#f3f3f3',
+  border: '#e5e5e5',
   accent: '#18a0fb',
   accentHover: '#0d8ee8',
-  textPrimary: '#ffffff',
-  textSecondary: '#a0a0a0',
+  textPrimary: '#1e1e1e',
+  textSecondary: '#666666',
+  textTertiary: '#999999',
   error: '#f24822',
   warning: '#ffa800',
   success: '#1bc47d',
   info: '#18a0fb',
-  disabled: '#484848',
+  disabled: '#cccccc',
+  hoverBg: '#FFF9EB',
+  hoverBorder: '#EE661D',
 };
 
 export const STEP_LABELS: Record<ProgressStep, string> = {
@@ -34,7 +38,7 @@ export const containerStyle = {
   height: '100%',
   display: 'flex' as const,
   flexDirection: 'column' as const,
-  background: colors.bg,
+  background: colors.surface,
   color: colors.textPrimary,
   ...baseFont,
   boxSizing: 'border-box' as const,
@@ -42,35 +46,36 @@ export const containerStyle = {
 };
 
 export const headerStyle = {
-  height: 40,
-  padding: '8px 12px',
+  height: 44,
+  padding: '12px 16px',
   display: 'flex' as const,
   justifyContent: 'space-between' as const,
   alignItems: 'center' as const,
   borderBottom: `1px solid ${colors.border}`,
   flexShrink: 0,
+  background: colors.bg,
 };
 
 export const headerTitleStyle = {
-  fontSize: 11,
-  color: colors.textSecondary,
+  fontSize: 13,
+  color: colors.textPrimary,
   fontWeight: 600,
-  letterSpacing: 0.5,
+  letterSpacing: 0,
 };
 
 export const badgeStyle = {
-  padding: '4px 8px',
+  padding: '4px 10px',
   borderRadius: 4,
   fontSize: 11,
   fontWeight: 500,
-  background: colors.surface,
-  color: colors.textPrimary,
+  background: colors.accent,
+  color: '#ffffff',
 };
 
 export const badgeDisabledStyle = {
   ...badgeStyle,
-  background: colors.disabled,
-  color: colors.textSecondary,
+  background: colors.border,
+  color: colors.textTertiary,
 };
 
 export const screenStyle = {
@@ -80,18 +85,20 @@ export const screenStyle = {
   overflow: 'auto' as const,
   padding: 16,
   gap: 12,
+  background: colors.surface,
 };
 
 export const buttonStyle = {
-  padding: '8px 12px',
-  borderRadius: 4,
+  padding: '10px 16px',
+  borderRadius: 6,
   border: 'none',
   background: colors.accent,
-  color: colors.textPrimary,
+  color: '#ffffff',
   ...baseFont,
   fontWeight: 500,
+  fontSize: 13,
   cursor: 'pointer',
-  transition: 'background 0.2s ease',
+  transition: 'all 0.2s ease',
 };
 
 export const buttonHoverStyle = {
@@ -101,18 +108,19 @@ export const buttonHoverStyle = {
 
 export const buttonDisabledStyle = {
   ...buttonStyle,
-  background: colors.disabled,
-  opacity: 0.4,
+  background: colors.border,
+  color: colors.textTertiary,
   cursor: 'not-allowed',
 };
 
 export const ghostButtonStyle = {
-  padding: '8px 12px',
-  borderRadius: 4,
+  padding: '10px 16px',
+  borderRadius: 6,
   border: `1px solid ${colors.border}`,
-  background: 'transparent',
-  color: colors.textSecondary,
+  background: colors.bg,
+  color: colors.textPrimary,
   ...baseFont,
+  fontSize: 13,
   fontWeight: 500,
   cursor: 'pointer',
   transition: 'all 0.2s ease',
@@ -124,32 +132,58 @@ export const sectionLabelStyle = {
   fontWeight: 600,
   textTransform: 'uppercase' as const,
   letterSpacing: 0.5,
-  marginTop: 8,
+  marginTop: 0,
+  marginBottom: 4,
 };
 
-export const checkboxRowStyle = {
-  display: 'flex' as const,
-  alignItems: 'center' as const,
-  gap: 8,
-  padding: '8px 0',
+export const exportCardStyle = {
+  padding: 12,
+  borderRadius: 6,
+  border: `1px solid ${colors.border}`,
+  background: colors.bg,
   cursor: 'pointer',
+  transition: 'all 0.2s ease',
+  display: 'flex' as const,
+  gap: 10,
+  alignItems: 'flex-start' as const,
+};
+
+export const exportCardHoverStyle = {
+  ...exportCardStyle,
+  background: colors.hoverBg,
+  borderColor: colors.hoverBorder,
 };
 
 export const checkboxInputStyle = {
   accentColor: colors.accent,
+  flexShrink: 0,
+  marginTop: 2,
+  cursor: 'pointer',
 };
 
-export const checkboxLabelStyle = {
-  fontSize: 12,
-  color: colors.textPrimary,
+export const exportCardContentStyle = {
   flex: 1,
-  cursor: 'pointer',
+  display: 'flex' as const,
+  flexDirection: 'column' as const,
+  gap: 4,
+};
+
+export const exportCardTitleStyle = {
+  fontSize: 12,
+  fontWeight: 500,
+  color: colors.textPrimary,
+};
+
+export const exportCardDescriptionStyle = {
+  fontSize: 11,
+  color: colors.textSecondary,
+  lineHeight: 1.4,
 };
 
 export const progressBarContainerStyle = {
   width: '100%',
   height: 8,
-  background: colors.surface,
+  background: colors.border,
   borderRadius: 4,
   overflow: 'hidden' as const,
 };
@@ -165,13 +199,15 @@ export const progressTextStyle = {
   fontSize: 11,
   color: colors.textSecondary,
   textAlign: 'right' as const,
+  marginTop: 4,
 };
 
 export const stepLabelStyle = {
-  fontSize: 12,
+  fontSize: 13,
   color: colors.textPrimary,
   textAlign: 'center' as const,
   fontWeight: 500,
+  marginBottom: 12,
 };
 
 export const tabBarStyle = {
@@ -179,15 +215,17 @@ export const tabBarStyle = {
   borderBottom: `1px solid ${colors.border}`,
   gap: 0,
   flexShrink: 0,
+  background: colors.bg,
 };
 
 export const tabButtonStyle = {
   flex: 1,
-  padding: '8px 12px',
+  padding: '12px 16px',
   background: 'transparent',
   border: 'none',
   color: colors.textSecondary,
   ...baseFont,
+  fontSize: 13,
   fontWeight: 500,
   cursor: 'pointer',
   borderBottom: `2px solid transparent`,
@@ -196,14 +234,15 @@ export const tabButtonStyle = {
 
 export const tabButtonActiveStyle = {
   ...tabButtonStyle,
-  color: colors.textPrimary,
+  color: colors.accent,
   borderBottomColor: colors.accent,
 };
 
 export const tabContentStyle = {
   flex: 1,
   overflowY: 'auto' as const,
-  padding: '12px 0',
+  padding: '16px',
+  background: colors.surface,
 };
 
 export const statGridStyle = {
@@ -214,29 +253,31 @@ export const statGridStyle = {
 
 export const statCellStyle = {
   padding: 12,
-  background: colors.surface,
-  borderRadius: 4,
+  background: colors.bg,
+  border: `1px solid ${colors.border}`,
+  borderRadius: 6,
   textAlign: 'center' as const,
 };
 
 export const statLabelStyle = {
-  fontSize: 10,
+  fontSize: 11,
   color: colors.textSecondary,
   textTransform: 'uppercase' as const,
   letterSpacing: 0.5,
   marginBottom: 4,
+  fontWeight: 500,
 };
 
 export const statValueStyle = {
-  fontSize: 20,
+  fontSize: 24,
   fontWeight: 700,
-  color: colors.textPrimary,
+  color: colors.accent,
 };
 
 export const warningRowStyle = {
   display: 'flex' as const,
   gap: 8,
-  padding: '8px 0',
+  padding: '10px 0',
   borderBottom: `1px solid ${colors.border}`,
   fontSize: 11,
 };
@@ -269,14 +310,15 @@ export const warningSuggestionStyle = {
 };
 
 export const scoreRingStyle = {
-  width: 80,
-  height: 80,
+  width: 100,
+  height: 100,
   borderRadius: '50%',
   display: 'flex' as const,
   alignItems: 'center' as const,
   justifyContent: 'center' as const,
-  margin: '0 auto',
+  margin: '16px auto',
   border: '3px solid',
+  background: colors.bg,
 };
 
 export const scoreValueStyle = {
@@ -312,8 +354,15 @@ export const exportRowStyle = {
   display: 'flex' as const,
   justifyContent: 'space-between' as const,
   alignItems: 'center' as const,
-  padding: '8px 0',
-  borderBottom: `1px solid ${colors.border}`,
+  padding: '12px',
+  background: colors.bg,
+  borderRadius: 6,
+  border: `1px solid ${colors.border}`,
+  marginBottom: 8,
+};
+export const exportRowLastStyle = {
+  ...exportRowStyle,
+  marginBottom: 0,
 };
 
 export const exportLabelStyle = {
@@ -332,15 +381,15 @@ export const centerColumnStyle = {
 };
 
 export const errorCircleStyle = {
-  width: 40,
-  height: 40,
+  width: 56,
+  height: 56,
   borderRadius: '50%',
-  background: `${colors.error}33`,
+  background: `${colors.error}15`,
   border: `2px solid ${colors.error}`,
   display: 'flex' as const,
   alignItems: 'center' as const,
   justifyContent: 'center' as const,
-  fontSize: 24,
+  fontSize: 28,
   color: colors.error,
 };
 
