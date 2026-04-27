@@ -89,3 +89,20 @@ export type RawNode =
   | RawVariantNode
   | RawInstanceNode
   | SceneNode;
+
+export interface RawExtractionResult {
+  colorStyles: RawColorStyle[];
+  textStyles: RawTextStyle[];
+  effectStyles: RawEffectStyle[];
+  gridStyles: RawGridStyle[];
+  colorVariables: RawVariable[];
+  typographyVariables: RawVariable[];
+  spacingVariables: RawVariable[];
+  components: RawComponentNode[];
+  variantsByComponentId: Record<string, RawVariantNode[]>;
+  selectedNodeIds: string[];
+  fileKey: string;
+  fileName: string;
+  pageId: string;
+  pageName: string;
+}

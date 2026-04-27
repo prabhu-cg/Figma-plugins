@@ -71,7 +71,7 @@ export function buildComponentDoc(
 }
 
 export function assembleComponents(raw: RawExtractionResult): ComponentsSchema {
-  const components: ComponentDoc[] = raw.components.map(rawComp => {
+  const components: ComponentDoc[] = raw.components.map((rawComp: any) => {
     const variants = raw.variantsByComponentId[rawComp.id] ?? [];
     const { bindings } = detectTokenBindings(rawComp as any);
     return buildComponentDoc(
@@ -82,7 +82,7 @@ export function assembleComponents(raw: RawExtractionResult): ComponentsSchema {
         componentPropertyDefinitions: rawComp.componentPropertyDefinitions as any,
         children: (rawComp.children as any[]).map((c: any) => ({ id: c.id as string, name: c.name as string })),
       },
-      variants.map(v => ({
+      variants.map((v: any) => ({
         id: v.id,
         name: v.name,
         componentProperties: v.componentProperties as any,

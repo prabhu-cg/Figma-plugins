@@ -3,7 +3,7 @@ import type {
   TokenSource, LineHeightUnit, TextCaseValue, TextDecorationValue,
   GridType, BreakpointHint,
 } from '@/types/schemas';
-import type { RawExtractionResult } from '@/types/raw';
+import type { RawExtractionResult, RawGridStyle, RawVariable } from '@/types/raw';
 import { contrastOnWhite, contrastOnBlack, meetsWCAG_AA, meetsWCAG_AAA } from '@/plugin/inference/wcag';
 import { inferColorRole } from '@/plugin/inference/color-roles';
 import { inferTypographyRole } from '@/plugin/inference/type-roles';
@@ -154,8 +154,9 @@ export function assembleFoundations(raw: RawExtractionResult): FoundationsSchema
 
   for (const v of raw.colorVariables) {
     const [, value] = Object.entries(v.valuesByMode as Record<string, any>)[0] ?? [];
-    if (!value || typeof value !== 'object' || value.type === 'VARIABLE_ALIAS') continue;
-    colors.push(buildColorToken(v.id, v.name, Math.round(value.r * 255), Math.round(value.g * 255), Math.round(value.b * 255), 'variable'));
+    if (!value || typeof value !== 'object' || (value as any).type === 'VARIABLE_ALIAS') continue;
+    const val = value as any;
+    colors.push(buildColorToken(v.id, v.name, Math.round(val.r * 255), Math.round(val.g * 255), Math.round(val.b * 255), 'variable'));
   }
 
   const typography: TypographyToken[] = raw.textStyles.map(s =>
@@ -172,12 +173,12 @@ export function assembleFoundations(raw: RawExtractionResult): FoundationsSchema
     )
   );
 
-  const spacing: SpacingToken[] = raw.spacingVariables.map(v => {
+  const spacing: SpacingToken[] = raw.spacingVariables.map((v: RawVariable) => {
     const [, value] = Object.entries(v.valuesByMode as Record<string, any>)[0] ?? [];
     return buildSpacingToken(v.name, typeof value === 'number' ? value : 0);
   });
 
-  const grids: GridToken[] = raw.gridStyles.flatMap(s => {
+  const grids: GridToken[] = raw.gridStyles.flatMap((s: RawGridStyle) => {
     const grid = (s.grids as any[])[0];
     if (!grid) return [];
     return [buildGridToken(s.name, grid.pattern ?? 'COLUMNS', grid.count ?? 12, grid.gutterSize ?? 0, grid.offset ?? 0, grid.sectionSize ?? 0)];
