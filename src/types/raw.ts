@@ -1,3 +1,5 @@
+/// <reference types="@figma/plugin-typings" />
+
 // Raw shapes extracted directly from the Figma API — no inference applied.
 // These types mirror the Figma API as closely as possible.
 
@@ -27,60 +29,57 @@ export interface RawEffectStyle {
 export interface RawGridStyle {
   id: string;
   name: string;
-  grids: readonly LayoutGrid[];
+  layoutGrids: readonly LayoutGrid[];
 }
 
 export interface RawVariable {
   id: string;
   name: string;
-  collectionId: string;
-  collectionName: string;
+  key: string;
+  variableCollectionId: string;
   resolvedType: VariableResolvedDataType;
-  valuesByMode: Record<string, VariableValue>;
-  aliasedVariableId: string | null;
+  value: VariableValue;
 }
 
 export interface RawComponentNode {
   id: string;
   name: string;
-  description: string;
-  componentPropertyDefinitions: ComponentPropertyDefinitions;
-  children: readonly SceneNode[];
-  fills: readonly Paint[];
-  strokes: readonly Paint[];
-  effects: readonly Effect[];
-  fillStyleId: string;
-  strokeStyleId: string;
-  effectStyleId: string;
-  boundVariables: Record<string, VariableAlias | VariableAlias[]>;
+  key: string;
+  type: 'COMPONENT';
+  children?: readonly RawNode[];
+  componentPropertyDefinitions?: ComponentPropertyDefinitions;
+  fillStyleId?: string;
+  strokeStyleIds?: readonly string[];
+  textStyleId?: string;
+  effectStyleId?: string;
+  fills?: readonly Paint[];
+  strokes?: readonly Paint[];
+  effects?: readonly Effect[];
 }
 
 export interface RawVariantNode {
   id: string;
   name: string;
-  componentProperties: ComponentProperties;
-  children: readonly SceneNode[];
-  fills: readonly Paint[];
-  strokes: readonly Paint[];
-  effects: readonly Effect[];
-  fillStyleId: string;
-  textStyleId: string;
-  effectStyleId: string;
+  type: 'COMPONENT_SET';
+  children: readonly RawNode[];
+  variantGroupProperties?: Record<string, VariableAlias | VariableAlias>;
 }
 
-export interface RawExtractionResult {
-  colorStyles: RawColorStyle[];
-  textStyles: RawTextStyle[];
-  effectStyles: RawEffectStyle[];
-  gridStyles: RawGridStyle[];
-  colorVariables: RawVariable[];
-  typographyVariables: RawVariable[];
-  spacingVariables: RawVariable[];
-  components: RawComponentNode[];
-  variantsByComponentId: Record<string, RawVariantNode[]>;
-  selectedNodeIds: string[];
-  fileKey: string;
-  fileName: string;
-  pageId: string;
-  pageName: string;
+export interface RawInstanceNode {
+  id: string;
+  name: string;
+  type: 'INSTANCE';
+  componentKey?: string;
+  mainComponent?: RawComponentNode;
+  componentProperties?: ComponentProperties;
+  children?: readonly RawNode[];
+  fills?: readonly Paint[];
+  strokes?: readonly Paint[];
+  effects?: readonly Effect[];
 }
+
+export type RawNode =
+  | RawComponentNode
+  | RawVariantNode
+  | RawInstanceNode
+  | SceneNode;
