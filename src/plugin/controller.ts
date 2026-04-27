@@ -11,67 +11,99 @@ import { assembleHealth } from './assembler/health';
 
 export async function generateDocumentation(
   selection: readonly any[],
-  _options: GenerationOptions,
+  options: GenerationOptions,
   onProgress: (step: ProgressStep, index: number, total: number) => void
 ): Promise<GenerationResult> {
   const total = 6;
 
-  onProgress('EXTRACTING_STYLES', 0, total);
-  const colorStyles = extractColorStyles();
-  const textStyles = extractTextStyles();
-  const effectStyles = extractEffectStyles();
-  const gridStyles = extractGridStyles();
+  try {
+    onProgress('EXTRACTING_STYLES', 0, total);
+    const colorStyles = extractColorStyles();
+    const textStyles = extractTextStyles();
+    const effectStyles = extractEffectStyles();
+    const gridStyles = extractGridStyles();
 
-  onProgress('EXTRACTING_VARIABLES', 1, total);
-  const colorVariables = extractColorVariables();
-  const spacingVariables = extractSpacingVariables();
+    onProgress('EXTRACTING_VARIABLES', 1, total);
+    const colorVariables = extractColorVariables();
+    const spacingVariables = extractSpacingVariables();
 
-  onProgress('EXTRACTING_COMPONENTS', 2, total);
-  const { components, variantsByComponentId } = extractComponents(selection);
+    onProgress('EXTRACTING_COMPONENTS', 2, total);
+    const { components, variantsByComponentId } = extractComponents(selection);
 
-  const raw: RawExtractionResult = {
-    colorStyles,
-    textStyles,
-    effectStyles,
-    gridStyles,
-    colorVariables,
-    typographyVariables: [],
-    spacingVariables,
-    components,
-    variantsByComponentId,
-    selectedNodeIds: (selection as any[]).map((n: any) => n.id as string),
-    fileKey: (figma as any).fileKey ?? '',
-    fileName: figma.root.name,
-    pageId: figma.currentPage.id,
-    pageName: figma.currentPage.name,
-  };
+    const currentPage = figma.currentPage;
+    if (!currentPage) {
+      throw new Error('No active page in Figma');
+    }
 
-  onProgress('BUILDING_SCHEMA', 3, total);
-  const foundations = assembleFoundations(raw);
-  const componentsSchema = assembleComponents(raw);
-  const source: SourceInfo = {
-    fileKey: raw.fileKey,
-    fileName: raw.fileName,
-    pageId: raw.pageId,
-    pageName: raw.pageName,
-    selectionIds: raw.selectedNodeIds,
-  };
-  const metadata = assembleMetadata(foundations, componentsSchema, source);
-  const health = assembleHealth(foundations, componentsSchema);
+    const raw: RawExtractionResult = {
+      colorStyles,
+      textStyles,
+      effectStyles,
+      gridStyles,
+      colorVariables,
+      typographyVariables: [],
+      spacingVariables,
+      components,
+      variantsByComponentId,
+      selectedNodeIds: (selection as any[]).map((n: any) => n.id as string),
+      fileKey: (figma as any).fileKey ?? '',
+      fileName: figma.root.name,
+      pageId: currentPage.id,
+      pageName: currentPage.name,
+    };
 
-  const manifest: RootManifest = {
-    version: '1.0.0',
-    generatedAt: new Date().toISOString(),
-    source,
-    domains: { foundations, components: componentsSchema, metadata, health },
-  };
+    onProgress('BUILDING_SCHEMA', 3, total);
+    const foundations = assembleFoundations(raw);
+    const componentsSchema = assembleComponents(raw);
+    const source: SourceInfo = {
+      fileKey: raw.fileKey,
+      fileName: raw.fileName,
+      pageId: raw.pageId,
+      pageName: raw.pageName,
+      selectionIds: raw.selectedNodeIds,
+    };
+    const metadata = assembleMetadata(foundations, componentsSchema, source);
+    const health = assembleHealth(foundations, componentsSchema);
 
-  onProgress('EXPORTING_FILES', 5, total);
+    const manifest: RootManifest = {
+      version: '1.0.0',
+      generatedAt: new Date().toISOString(),
+      source,
+      domains: { foundations, components: componentsSchema, metadata, health },
+    };
 
-  return {
-    manifest,
-    exports: {
-      json: JSON.stringify(manifest, null, 2),
-    },
-  };
+    onProgress('RENDERING_FIGMA_PAGE', 4, total);
+    let figmaPageId: string | undefined;
+    if (options.exportFigmaPage) {
+      // TODO: Implement page rendering in Figma
+      // For now, this step is a no-op
+    }
+
+    onProgress('EXPORTING_FILES', 5, total);
+
+    const exports: any = {};
+    if (options.exportJson) {
+      exports.json = JSON.stringify(manifest, null, 2);
+    }
+    if (options.exportMarkdown) {
+      // TODO: Implement markdown export
+      exports.markdown = '';
+    }
+    if (options.exportHtml) {
+      // TODO: Implement HTML export
+      exports.html = '';
+    }
+    if (options.exportFigmaPage && figmaPageId) {
+      exports.figmaPageId = figmaPageId;
+    }
+
+    return {
+      manifest,
+      exports,
+    };
+  } catch (error) {
+    throw new Error(
+      error instanceof Error ? error.message : 'Unknown error during documentation generation'
+    );
+  }
 }
