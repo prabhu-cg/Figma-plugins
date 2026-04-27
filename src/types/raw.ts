@@ -35,10 +35,11 @@ export interface RawGridStyle {
 export interface RawVariable {
   id: string;
   name: string;
-  key: string;
-  variableCollectionId: string;
+  collectionId: string;
+  collectionName: string;
   resolvedType: VariableResolvedDataType;
-  value: VariableValue;
+  valuesByMode: Record<string, unknown>;
+  aliasedVariableId: string | null;
 }
 
 export interface RawComponentNode {
