@@ -1,5 +1,5 @@
 {
-  "name": "Design to Doc",
+  "name": "Documint",
   "id": "design-to-doc-plugin",
   "api": "1.0.0",
   "main": "dist/main.js",

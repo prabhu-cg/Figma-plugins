@@ -61,9 +61,9 @@ export const headerStyle = {
 };
 
 export const headerTitleStyle = {
-  fontSize: 13,
+  fontSize: 17,
   color: colors.textPrimary,
-  fontWeight: 600,
+  fontWeight: 700,
   letterSpacing: 0,
 };
 
@@ -133,7 +133,7 @@ export const buttonStyle = {
   padding: '10px 16px',
   borderRadius: 6,
   border: 'none',
-  background: colors.accent,
+  background: '#EE661D',
   color: '#ffffff',
   ...baseFont,
   fontWeight: 500,
@@ -144,7 +144,8 @@ export const buttonStyle = {
 
 export const buttonHoverStyle = {
   ...buttonStyle,
-  background: colors.accentHover,
+  background: '#D65010',
+  color: '#ffffff',
 };
 
 export const buttonDisabledStyle = {
