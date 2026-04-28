@@ -74,18 +74,19 @@ export function assembleComponents(raw: RawExtractionResult): ComponentsSchema {
   const components: ComponentDoc[] = raw.components.map((rawComp: any) => {
     const variants = raw.variantsByComponentId[rawComp.id] ?? [];
     const { bindings } = detectTokenBindings(rawComp as any);
+    const children = Array.isArray(rawComp.children) ? rawComp.children : [];
     return buildComponentDoc(
       {
         id: rawComp.id,
         name: rawComp.name,
-        description: rawComp.description,
-        componentPropertyDefinitions: rawComp.componentPropertyDefinitions as any,
-        children: (rawComp.children as any[]).map((c: any) => ({ id: c.id as string, name: c.name as string })),
+        description: rawComp.description ?? '',
+        componentPropertyDefinitions: rawComp.componentPropertyDefinitions ?? {},
+        children: children.map((c: any) => ({ id: c.id as string, name: c.name as string })),
       },
       variants.map((v: any) => ({
         id: v.id,
         name: v.name,
-        componentProperties: v.componentProperties as any,
+        componentProperties: v.componentProperties ?? {},
       })),
       bindings
     );

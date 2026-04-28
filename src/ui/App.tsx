@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import type { GenerationOptions, PluginToUiMessage, UiToPluginMessage, ProgressStep } from '@/types/messages';
 import type { GenerationResult } from '@/types/messages';
 import { IdleScreen } from './components/IdleScreen';
+import { EmptyStateScreen } from './components/EmptyStateScreen';
 import { GeneratingScreen } from './components/GeneratingScreen';
 import { CompleteScreen } from './components/CompleteScreen';
 import { ErrorScreen } from './components/ErrorScreen';
@@ -107,6 +108,12 @@ function App() {
 
   const handleReset = () => {
     setState({ phase: 'idle', selectionCount: state.phase === 'generating' || state.phase === 'complete' ? (state as any).selectionCount || 0 : 0 });
+    setOptions({
+      exportJson: false,
+      exportMarkdown: false,
+      exportHtml: false,
+      exportFigmaPage: false,
+    });
   };
 
   const handleNavigateToPage = (pageId: string) => {
@@ -129,7 +136,9 @@ function App() {
         </div>
       </header>
 
-      {state.phase === 'idle' && (
+      {state.phase === 'idle' && selectionCount === 0 && <EmptyStateScreen />}
+
+      {state.phase === 'idle' && selectionCount > 0 && (
         <IdleScreen
           selectionCount={selectionCount}
           options={options}
