@@ -27,26 +27,26 @@ const exportOptions = [
   {
     key: 'exportJson' as const,
     title: 'JSON',
-    description: 'Export design system as structured JSON data for programmatic access',
-    icon: '{}',
+    description: 'Structured data format',
+    icon: '{ }',
   },
   {
     key: 'exportMarkdown' as const,
     title: 'Markdown',
-    description: 'Export design system as readable Markdown documentation',
-    icon: '📋',
+    description: 'Readable documentation',
+    icon: '⬜',
   },
   {
     key: 'exportHtml' as const,
     title: 'HTML',
-    description: 'Export design system as interactive HTML page',
-    icon: '⌘',
+    description: 'Interactive web page',
+    icon: '◇',
   },
   {
     key: 'exportFigmaPage' as const,
     title: 'Figma Page',
-    description: 'Create a new Figma page with design system documentation',
-    icon: '◼',
+    description: 'Create in Figma',
+    icon: '⬢',
   },
 ];
 
@@ -69,11 +69,11 @@ export function IdleScreen({ selectionCount, options, onOptionsChange, onGenerat
   const canGenerate = selectionCount > 0 && selectedKey;
 
   return (
-    <div style={{ ...screenStyle, flexDirection: 'column', justifyContent: 'space-between' }}>
+    <div style={{ ...screenStyle, flexDirection: 'column', justifyContent: 'space-between', padding: 12, gap: 8 }}>
       <div>
-        <div style={chooseOptionLabelStyle}>Select your format to export</div>
+        <div style={{ ...chooseOptionLabelStyle, marginBottom: 10 }}>Select your format to export</div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginTop: 16 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
           {exportOptions.map((option) => {
             const isSelected = selectedKey === option.key;
             const isHovered = hoveredCard === option.key;
@@ -83,27 +83,27 @@ export function IdleScreen({ selectionCount, options, onOptionsChange, onGenerat
                 key={option.key}
                 onClick={() => handleOptionChange(option.key)}
                 style={{
-                  padding: 16,
-                  borderRadius: 8,
-                  border: `2px solid ${isSelected ? colors.borderHover : isHovered ? colors.borderHover : colors.border}`,
-                  background: 'transparent',
+                  padding: '12px 10px',
+                  borderRadius: 6,
+                  border: `1px solid ${isSelected || isHovered ? colors.borderHover : colors.border}`,
+                  background: isSelected || isHovered ? '#FFF9EB' : 'transparent',
                   cursor: 'pointer',
                   transition: 'all 0.2s ease',
                   display: 'flex',
                   flexDirection: 'column' as const,
                   alignItems: 'center',
                   justifyContent: 'flex-start',
-                  gap: 8,
+                  gap: 6,
                 }}
                 onMouseEnter={() => setHoveredCard(option.key)}
                 onMouseLeave={() => setHoveredCard(null)}
               >
                 <div
                   style={{
-                    fontSize: 36,
+                    fontSize: 24,
                     flexShrink: 0,
-                    width: 56,
-                    height: 56,
+                    width: 32,
+                    height: 32,
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -113,8 +113,11 @@ export function IdleScreen({ selectionCount, options, onOptionsChange, onGenerat
                   {option.icon}
                 </div>
                 <div style={{ textAlign: 'center' }}>
-                  <div style={{ fontSize: 13, fontWeight: 600, color: colors.textPrimary }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: colors.textPrimary, lineHeight: 1.2 }}>
                     {option.title}
+                  </div>
+                  <div style={{ fontSize: 10, color: colors.textSecondary, lineHeight: 1.2, marginTop: 2 }}>
+                    {option.description}
                   </div>
                 </div>
               </div>
@@ -124,10 +127,8 @@ export function IdleScreen({ selectionCount, options, onOptionsChange, onGenerat
       </div>
 
       <div>
-        <div style={{ textAlign: 'center', marginBottom: 12 }}>
-          <div style={{ fontSize: 12, color: colors.textSecondary }}>
-            {selectionCount} frame{selectionCount !== 1 ? 's' : ''} selected
-          </div>
+        <div style={{ textAlign: 'center', marginBottom: 10, fontSize: 11, color: colors.textSecondary }}>
+          {selectionCount} frame{selectionCount !== 1 ? 's' : ''} selected
         </div>
 
         <button
@@ -138,7 +139,8 @@ export function IdleScreen({ selectionCount, options, onOptionsChange, onGenerat
             ...(isHovering && canGenerate ? buttonHoverStyle : {}),
             ...(canGenerate ? {} : buttonDisabledStyle),
             width: '100%',
-            height: 40,
+            height: 38,
+            fontSize: 13,
           }}
           onMouseEnter={() => setIsHovering(true)}
           onMouseLeave={() => setIsHovering(false)}
