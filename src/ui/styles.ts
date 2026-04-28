@@ -42,7 +42,7 @@ export const containerStyle = {
   height: '100%',
   display: 'flex' as const,
   flexDirection: 'column' as const,
-  background: colors.surface,
+  background: '#FAFAFA',
   color: colors.textPrimary,
   ...baseFont,
   boxSizing: 'border-box' as const,
@@ -126,7 +126,7 @@ export const screenStyle = {
   overflow: 'auto' as const,
   padding: 16,
   gap: 12,
-  background: colors.bg,
+  background: '#FAFAFA',
 };
 
 export const buttonStyle = {
