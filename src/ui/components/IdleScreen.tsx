@@ -87,7 +87,7 @@ export function IdleScreen({ selectionCount, options, onOptionsChange, onGenerat
                   padding: '12px 10px',
                   borderRadius: 6,
                   border: `1px solid ${isSelected || isHovered ? colors.borderHover : colors.border}`,
-                  background: isSelected || isHovered ? '#FFF9EB' : 'transparent',
+                  background: isSelected || isHovered ? '#FFF9EB' : '#FFFFFF',
                   cursor: 'pointer',
                   transition: 'all 0.2s ease',
                   display: 'flex',
