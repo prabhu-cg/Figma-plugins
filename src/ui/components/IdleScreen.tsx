@@ -1,5 +1,5 @@
 import React from 'react';
-import { FileDoc, FileHtml, BracketsCurly, FigmaLogo } from 'phosphor-react';
+import { FileText, Code, BracketsCurly, FigmaLogo } from 'phosphor-react';
 import type { GenerationOptions } from '@/types/messages';
 import {
   screenStyle,
@@ -35,13 +35,13 @@ const exportOptions = [
     key: 'exportMarkdown' as const,
     title: 'Markdown',
     description: 'Readable documentation',
-    icon: <FileDoc size={32} color={colors.textPrimary} weight="regular" />,
+    icon: <FileText size={32} color={colors.textPrimary} weight="regular" />,
   },
   {
     key: 'exportHtml' as const,
     title: 'HTML',
     description: 'Interactive web page',
-    icon: <FileHtml size={32} color={colors.textPrimary} weight="regular" />,
+    icon: <Code size={32} color={colors.textPrimary} weight="regular" />,
   },
   {
     key: 'exportFigmaPage' as const,
