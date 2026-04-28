@@ -3,8 +3,9 @@ import type { ProgressStep } from '@/types/messages';
 // Figma native design palette
 export const colors = {
   bg: '#ffffff',
-  surface: '#f3f3f3',
-  border: '#e5e5e5',
+  surface: '#fafafa',
+  border: '#eeeeee',
+  borderHover: '#EE661D',
   accent: '#18a0fb',
   accentHover: '#0d8ee8',
   textPrimary: '#1e1e1e',
@@ -17,6 +18,9 @@ export const colors = {
   disabled: '#cccccc',
   hoverBg: '#FFF9EB',
   hoverBorder: '#EE661D',
+  badgeBg: '#FFF9EB',
+  badgeBorder: '#EE661D',
+  badgeText: '#EE661D',
 };
 
 export const STEP_LABELS: Record<ProgressStep, string> = {
@@ -46,11 +50,11 @@ export const containerStyle = {
 };
 
 export const headerStyle = {
-  height: 44,
-  padding: '12px 16px',
+  padding: '16px',
   display: 'flex' as const,
   justifyContent: 'space-between' as const,
-  alignItems: 'center' as const,
+  alignItems: 'flex-start' as const,
+  gap: 12,
   borderBottom: `1px solid ${colors.border}`,
   flexShrink: 0,
   background: colors.bg,
@@ -63,19 +67,56 @@ export const headerTitleStyle = {
   letterSpacing: 0,
 };
 
+export const headerIntroStyle = {
+  fontSize: 12,
+  color: colors.textSecondary,
+  fontWeight: 400,
+  marginTop: 4,
+  lineHeight: 1.4,
+};
+
+export const chooseOptionLabelStyle = {
+  fontSize: 14,
+  color: colors.textPrimary,
+  fontWeight: 600,
+  marginBottom: 8,
+};
+
+export const chooseOptionDescStyle = {
+  fontSize: 12,
+  color: colors.textSecondary,
+  marginBottom: 12,
+};
+
+export const selectedBadgeStyle = {
+  display: 'inline-flex' as const,
+  alignItems: 'center' as const,
+  gap: 6,
+  padding: '6px 10px',
+  borderRadius: 4,
+  border: `1px solid ${colors.badgeBorder}`,
+  background: colors.badgeBg,
+  fontSize: 11,
+  fontWeight: 500,
+  color: colors.badgeText,
+};
+
 export const badgeStyle = {
-  padding: '4px 10px',
+  padding: '6px 10px',
   borderRadius: 4,
   fontSize: 11,
   fontWeight: 500,
-  background: colors.accent,
-  color: '#ffffff',
+  background: colors.badgeBg,
+  color: colors.badgeText,
+  border: `1px solid ${colors.badgeBorder}`,
+  whiteSpace: 'nowrap' as const,
 };
 
 export const badgeDisabledStyle = {
   ...badgeStyle,
   background: colors.border,
   color: colors.textTertiary,
+  borderColor: colors.border,
 };
 
 export const screenStyle = {
@@ -137,21 +178,20 @@ export const sectionLabelStyle = {
 };
 
 export const exportCardStyle = {
-  padding: 12,
-  borderRadius: 6,
-  border: `1px solid ${colors.border}`,
+  padding: 14,
+  borderRadius: 8,
+  border: `2px solid ${colors.border}`,
   background: colors.bg,
   cursor: 'pointer',
   transition: 'all 0.2s ease',
   display: 'flex' as const,
-  gap: 10,
+  gap: 12,
   alignItems: 'flex-start' as const,
 };
 
 export const exportCardHoverStyle = {
-  ...exportCardStyle,
+  border: `2px solid ${colors.borderHover}`,
   background: colors.hoverBg,
-  borderColor: colors.hoverBorder,
 };
 
 export const checkboxInputStyle = {

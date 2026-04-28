@@ -10,6 +10,7 @@ import {
   containerStyle,
   headerStyle,
   headerTitleStyle,
+  headerIntroStyle,
   badgeStyle,
   badgeDisabledStyle,
   colors,
@@ -122,8 +123,18 @@ function App() {
   return (
     <div style={containerStyle}>
       <header style={headerStyle}>
-        <div style={headerTitleStyle}>DESIGN TO DOC</div>
-        <div style={selectionCount > 0 ? badgeStyle : badgeDisabledStyle}>{getSelectionBadge()}</div>
+        <div style={{ flex: 1 }}>
+          <div style={headerTitleStyle}>Design to Doc</div>
+          <div style={headerIntroStyle}>Extract and document your design system in seconds</div>
+        </div>
+        <div style={{
+          ...badgeStyle,
+          background: selectionCount > 0 ? colors.badgeBg : colors.border,
+          borderColor: selectionCount > 0 ? colors.badgeBorder : colors.border,
+          color: selectionCount > 0 ? colors.badgeText : colors.textTertiary,
+          flexShrink: 0,
+          minWidth: 'fit-content',
+        }}>{getSelectionBadge()}</div>
       </header>
 
       {state.phase === 'idle' && (

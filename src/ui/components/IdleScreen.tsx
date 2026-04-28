@@ -2,16 +2,18 @@ import React from 'react';
 import type { GenerationOptions } from '@/types/messages';
 import {
   screenStyle,
-  sectionLabelStyle,
+  chooseOptionLabelStyle,
+  chooseOptionDescStyle,
   exportCardStyle,
   exportCardHoverStyle,
-  checkboxInputStyle,
   exportCardContentStyle,
   exportCardTitleStyle,
   exportCardDescriptionStyle,
   buttonStyle,
   buttonHoverStyle,
   buttonDisabledStyle,
+  selectedBadgeStyle,
+  colors,
 } from '../styles';
 
 interface IdleScreenProps {
@@ -26,21 +28,25 @@ const exportOptions = [
     key: 'exportJson' as const,
     title: 'JSON',
     description: 'Export design system as structured JSON data for programmatic access',
+    icon: '{}',
   },
   {
     key: 'exportMarkdown' as const,
     title: 'Markdown',
     description: 'Export design system as readable Markdown documentation',
+    icon: '📝',
   },
   {
     key: 'exportHtml' as const,
     title: 'HTML',
     description: 'Export design system as interactive HTML page',
+    icon: '🌐',
   },
   {
     key: 'exportFigmaPage' as const,
     title: 'Figma Page',
     description: 'Create a new Figma page with design system documentation',
+    icon: '✦',
   },
 ];
 
@@ -56,34 +62,62 @@ export function IdleScreen({ selectionCount, options, onOptionsChange, onGenerat
   };
 
   const canGenerate = selectionCount > 0;
+  const selectedCount = Object.values(options).filter(Boolean).length;
 
   return (
     <div style={screenStyle}>
-      <div style={sectionLabelStyle}>EXPORT OPTIONS</div>
+      <div style={chooseOptionLabelStyle}>Choose your option</div>
+      <div style={chooseOptionDescStyle}>Select which formats to export</div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         {exportOptions.map((option) => (
-          <label
+          <div
             key={option.key}
+            onClick={() => handleOptionChange(option.key)}
             style={{
-              ...(hoveredCard === option.key ? exportCardHoverStyle : exportCardStyle),
+              ...(hoveredCard === option.key ? { ...exportCardStyle, ...exportCardHoverStyle } : exportCardStyle),
               cursor: 'pointer',
             }}
             onMouseEnter={() => setHoveredCard(option.key)}
             onMouseLeave={() => setHoveredCard(null)}
           >
-            <input
-              type="checkbox"
-              checked={options[option.key]}
-              onChange={() => handleOptionChange(option.key)}
-              style={checkboxInputStyle}
-            />
+            <div
+              style={{
+                fontSize: 24,
+                flexShrink: 0,
+                width: 40,
+                height: 40,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                background: hoveredCard === option.key ? colors.hoverBg : colors.bg,
+                borderRadius: 6,
+                transition: 'all 0.2s ease',
+              }}
+            >
+              {option.icon}
+            </div>
             <div style={exportCardContentStyle}>
-              <div style={exportCardTitleStyle}>{option.title}</div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <div style={exportCardTitleStyle}>{option.title}</div>
+                {options[option.key] && (
+                  <div style={selectedBadgeStyle}>
+                    ✓
+                  </div>
+                )}
+              </div>
               <div style={exportCardDescriptionStyle}>{option.description}</div>
             </div>
-          </label>
+          </div>
         ))}
+      </div>
+
+      <div style={{ marginTop: 4 }}>
+        {selectedCount > 0 && (
+          <div style={{ fontSize: 12, color: colors.textTertiary, marginBottom: 8 }}>
+            {selectedCount} format{selectedCount !== 1 ? 's' : ''} selected
+          </div>
+        )}
       </div>
 
       <button
