@@ -1,4 +1,5 @@
 import React from 'react';
+import { FileText, FileHtml, BracketsCurly, FigmaLogo } from 'phosphor-react';
 import type { GenerationOptions } from '@/types/messages';
 import {
   screenStyle,
@@ -28,25 +29,25 @@ const exportOptions = [
     key: 'exportJson' as const,
     title: 'JSON',
     description: 'Structured data format',
-    icon: '{ }',
+    icon: <BracketsCurly size={32} color={colors.textPrimary} weight="regular" />,
   },
   {
     key: 'exportMarkdown' as const,
     title: 'Markdown',
     description: 'Readable documentation',
-    icon: '⬜',
+    icon: <FileText size={32} color={colors.textPrimary} weight="regular" />,
   },
   {
     key: 'exportHtml' as const,
     title: 'HTML',
     description: 'Interactive web page',
-    icon: '◇',
+    icon: <FileHtml size={32} color={colors.textPrimary} weight="regular" />,
   },
   {
     key: 'exportFigmaPage' as const,
     title: 'Figma Page',
     description: 'Create in Figma',
-    icon: '⬢',
+    icon: <FigmaLogo size={32} color={colors.textPrimary} weight="regular" />,
   },
 ];
 
@@ -100,14 +101,12 @@ export function IdleScreen({ selectionCount, options, onOptionsChange, onGenerat
               >
                 <div
                   style={{
-                    fontSize: 24,
                     flexShrink: 0,
-                    width: 32,
-                    height: 32,
+                    width: 36,
+                    height: 36,
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    color: colors.textPrimary,
                   }}
                 >
                   {option.icon}

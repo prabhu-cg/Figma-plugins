@@ -126,7 +126,7 @@ export const screenStyle = {
   overflow: 'auto' as const,
   padding: 16,
   gap: 12,
-  background: colors.surface,
+  background: colors.bg,
 };
 
 export const buttonStyle = {

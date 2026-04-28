@@ -59,7 +59,8 @@
       "Bash(/Users/prc/.nvm/versions/node/v24.15.0/bin/node /Users/prc/.config/superpowers/worktrees/design-to-doc/plan-1-foundation/node_modules/.bin/jest --passWithNoTests)",
       "Bash(/Users/prc/.nvm/versions/node/v24.15.0/bin/node node_modules/.bin/jest --passWithNoTests --config=jest.config.js)",
       "Bash(export PATH=\"$HOME/.nvm/versions/node/v24.15.0/bin:$PATH\")",
-      "Bash(export PATH=\"$PATH:/usr/local/bin:/opt/homebrew/bin\")"
+      "Bash(export PATH=\"$PATH:/usr/local/bin:/opt/homebrew/bin\")",
+      "Bash(npm list *)"
     ]
   },
   "prefersReducedMotion": true

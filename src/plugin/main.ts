@@ -3,7 +3,7 @@
 import { generateDocumentation } from './controller';
 import type { UiToPluginMessage, PluginToUiMessage } from '@/types/messages';
 
-figma.showUI(__html__, { width: 550, height: 500 });
+figma.showUI(__html__, { width: 400, height: 400 });
 
 figma.on('selectionchange', () => {
   figma.ui.postMessage({
