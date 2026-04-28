@@ -28,25 +28,25 @@ const exportOptions = [
     key: 'exportJson' as const,
     title: 'JSON',
     description: 'Export design system as structured JSON data for programmatic access',
-    icon: '{ }',
+    icon: '{}',
   },
   {
     key: 'exportMarkdown' as const,
     title: 'Markdown',
     description: 'Export design system as readable Markdown documentation',
-    icon: '📄',
+    icon: '📋',
   },
   {
     key: 'exportHtml' as const,
     title: 'HTML',
     description: 'Export design system as interactive HTML page',
-    icon: '≡',
+    icon: '⌘',
   },
   {
     key: 'exportFigmaPage' as const,
     title: 'Figma Page',
     description: 'Create a new Figma page with design system documentation',
-    icon: '◊',
+    icon: '◼',
   },
 ];
 
@@ -69,83 +69,83 @@ export function IdleScreen({ selectionCount, options, onOptionsChange, onGenerat
   const canGenerate = selectionCount > 0 && selectedKey;
 
   return (
-    <div style={screenStyle}>
-      <div style={chooseOptionLabelStyle}>Choose your option</div>
-      <div style={chooseOptionDescStyle}>Select which format to export</div>
+    <div style={{ ...screenStyle, flexDirection: 'column', justifyContent: 'space-between' }}>
+      <div>
+        <div style={chooseOptionLabelStyle}>Select your format to export</div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, flex: 1 }}>
-        {exportOptions.map((option) => {
-          const isSelected = selectedKey === option.key;
-          const isHovered = hoveredCard === option.key;
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginTop: 16 }}>
+          {exportOptions.map((option) => {
+            const isSelected = selectedKey === option.key;
+            const isHovered = hoveredCard === option.key;
 
-          return (
-            <div
-              key={option.key}
-              onClick={() => handleOptionChange(option.key)}
-              style={{
-                padding: 16,
-                borderRadius: 8,
-                border: `2px solid ${isSelected ? colors.borderHover : colors.border}`,
-                background: isSelected ? colors.hoverBg : colors.bg,
-                cursor: 'pointer',
-                transition: 'all 0.2s ease',
-                display: 'flex',
-                flexDirection: 'column' as const,
-                alignItems: 'center',
-                justifyContent: 'flex-start',
-                gap: 8,
-              }}
-              onMouseEnter={() => setHoveredCard(option.key)}
-              onMouseLeave={() => setHoveredCard(null)}
-            >
+            return (
               <div
+                key={option.key}
+                onClick={() => handleOptionChange(option.key)}
                 style={{
-                  fontSize: 32,
-                  flexShrink: 0,
-                  width: 48,
-                  height: 48,
+                  padding: 16,
+                  borderRadius: 8,
+                  border: `2px solid ${isSelected ? colors.borderHover : isHovered ? colors.borderHover : colors.border}`,
+                  background: 'transparent',
+                  cursor: 'pointer',
+                  transition: 'all 0.2s ease',
                   display: 'flex',
+                  flexDirection: 'column' as const,
                   alignItems: 'center',
-                  justifyContent: 'center',
-                  color: colors.textPrimary,
+                  justifyContent: 'flex-start',
+                  gap: 8,
                 }}
+                onMouseEnter={() => setHoveredCard(option.key)}
+                onMouseLeave={() => setHoveredCard(null)}
               >
-                {option.icon}
-              </div>
-              <div style={{ textAlign: 'center' }}>
-                <div style={{ ...exportCardTitleStyle, fontSize: 13, fontWeight: 600 }}>
-                  {option.title}
+                <div
+                  style={{
+                    fontSize: 36,
+                    flexShrink: 0,
+                    width: 56,
+                    height: 56,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: colors.textPrimary,
+                  }}
+                >
+                  {option.icon}
                 </div>
-                <div style={{ ...exportCardDescriptionStyle, fontSize: 11, marginTop: 4 }}>
-                  {option.description}
+                <div style={{ textAlign: 'center' }}>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: colors.textPrimary }}>
+                    {option.title}
+                  </div>
                 </div>
               </div>
-            </div>
-          );
-        })}
-      </div>
-
-      <div style={{ textAlign: 'center', marginBottom: 12 }}>
-        <div style={{ fontSize: 12, color: colors.textSecondary }}>
-          {selectionCount} frame{selectionCount !== 1 ? 's' : ''} selected
+            );
+          })}
         </div>
       </div>
 
-      <button
-        onClick={onGenerate}
-        disabled={!canGenerate}
-        style={{
-          ...buttonStyle,
-          ...(isHovering && canGenerate ? buttonHoverStyle : {}),
-          ...(canGenerate ? {} : buttonDisabledStyle),
-          width: '100%',
-          height: 40,
-        }}
-        onMouseEnter={() => setIsHovering(true)}
-        onMouseLeave={() => setIsHovering(false)}
-      >
-        Generate Docs
-      </button>
+      <div>
+        <div style={{ textAlign: 'center', marginBottom: 12 }}>
+          <div style={{ fontSize: 12, color: colors.textSecondary }}>
+            {selectionCount} frame{selectionCount !== 1 ? 's' : ''} selected
+          </div>
+        </div>
+
+        <button
+          onClick={onGenerate}
+          disabled={!canGenerate}
+          style={{
+            ...buttonStyle,
+            ...(isHovering && canGenerate ? buttonHoverStyle : {}),
+            ...(canGenerate ? {} : buttonDisabledStyle),
+            width: '100%',
+            height: 40,
+          }}
+          onMouseEnter={() => setIsHovering(true)}
+          onMouseLeave={() => setIsHovering(false)}
+        >
+          Generate Docs
+        </button>
+      </div>
     </div>
   );
 }
