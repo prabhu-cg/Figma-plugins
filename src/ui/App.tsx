@@ -45,8 +45,8 @@ type AppState = IdleState | GeneratingState | CompleteState | ErrorState;
 function App() {
   const [state, setState] = React.useState<AppState>({ phase: 'idle', selectionCount: 0 });
   const [options, setOptions] = React.useState<GenerationOptions>({
-    exportJson: true,
-    exportMarkdown: true,
+    exportJson: false,
+    exportMarkdown: false,
     exportHtml: false,
     exportFigmaPage: false,
   });

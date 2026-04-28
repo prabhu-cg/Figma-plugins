@@ -146,37 +146,44 @@ export function assembleFoundations(raw: RawExtractionResult): FoundationsSchema
   const colors: ColorToken[] = [];
 
   for (const s of raw.colorStyles) {
-    const paint = (s.paints as any[])[0];
-    if (!paint || paint.type !== 'SOLID') continue;
+    const paint = (s.paints as any[])?.[0];
+    if (!paint || paint.type !== 'SOLID' || !paint.color) continue;
     const { r, g, b } = paint.color;
     colors.push(buildColorToken(s.id, s.name, Math.round(r * 255), Math.round(g * 255), Math.round(b * 255), 'style'));
   }
 
   for (const v of raw.colorVariables) {
-    const [, value] = Object.entries(v.valuesByMode as Record<string, any>)[0] ?? [];
+    const entries = Object.entries(v.valuesByMode as Record<string, any>);
+    const [, value] = entries[0] ?? [];
     if (!value || typeof value !== 'object' || (value as any).type === 'VARIABLE_ALIAS') continue;
     const val = value as any;
+    if (!val.r || !val.g || !val.b) continue;
     colors.push(buildColorToken(v.id, v.name, Math.round(val.r * 255), Math.round(val.g * 255), Math.round(val.b * 255), 'variable'));
   }
 
-  const typography: TypographyToken[] = raw.textStyles.map(s =>
-    buildTypographyToken(
-      s.id, s.name,
-      (s.fontName as any).family,
-      (s.fontName as any).style,
-      s.fontSize,
-      s.lineHeight as { value: number; unit: string },
-      s.letterSpacing as { value: number; unit: string },
-      s.textCase as string,
-      s.textDecoration as string,
-      'style'
-    )
-  );
+  const typography: TypographyToken[] = raw.textStyles
+    .filter(s => s.fontName && (s.fontName as any).family && (s.fontName as any).style)
+    .map(s =>
+      buildTypographyToken(
+        s.id, s.name,
+        (s.fontName as any).family,
+        (s.fontName as any).style,
+        s.fontSize,
+        s.lineHeight as { value: number; unit: string },
+        s.letterSpacing as { value: number; unit: string },
+        s.textCase as string,
+        s.textDecoration as string,
+        'style'
+      )
+    );
 
-  const spacing: SpacingToken[] = raw.spacingVariables.map((v: RawVariable) => {
-    const [, value] = Object.entries(v.valuesByMode as Record<string, any>)[0] ?? [];
-    return buildSpacingToken(v.name, typeof value === 'number' ? value : 0);
-  });
+  const spacing: SpacingToken[] = raw.spacingVariables
+    .filter(v => v.valuesByMode && Object.keys(v.valuesByMode).length > 0)
+    .map((v: RawVariable) => {
+      const entries = Object.entries(v.valuesByMode as Record<string, any>);
+      const [, value] = entries[0] ?? [];
+      return buildSpacingToken(v.name, typeof value === 'number' ? value : 0);
+    });
 
   const grids: GridToken[] = raw.gridStyles.flatMap((s: RawGridStyle) => {
     const grid = (s.grids as any[])[0];
