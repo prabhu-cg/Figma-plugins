@@ -3,16 +3,33 @@
 import { generateDocumentation } from './controller';
 import type { UiToPluginMessage, PluginToUiMessage } from '@/types/messages';
 
-figma.showUI(__html__, { width: 400, height: 432 });
+figma.showUI(__html__, { width: 400, height: 464 });
 
-figma.on('selectionchange', () => {
+function postSelection() {
+  const selectedNames = figma.currentPage.selection
+    .map((node: any) => node.name)
+    .filter(Boolean);
+
   figma.ui.postMessage({
     type: 'SELECTION_CHANGED',
     count: figma.currentPage.selection.length,
+    selectedNames,
   } as PluginToUiMessage);
-});
+}
+
+figma.on('selectionchange', postSelection);
 
 figma.ui.onmessage = async (msg: UiToPluginMessage) => {
+  if (msg.type === 'READY') {
+    postSelection();
+  }
+
+  if (msg.type === 'CANCEL') {
+    // Generation can't be interrupted mid-flight in a Figma plugin worker,
+    // but we acknowledge the cancel so the UI can reset immediately.
+    console.log('Plugin: generation cancelled by user');
+  }
+
   if (msg.type === 'GENERATE') {
     try {
       const result = await generateDocumentation(
@@ -28,7 +45,12 @@ figma.ui.onmessage = async (msg: UiToPluginMessage) => {
           } as PluginToUiMessage);
         }
       );
-      figma.ui.postMessage({ type: 'COMPLETE', result } as PluginToUiMessage);
+
+      const selectedNames = figma.currentPage.selection
+        .map((node: any) => node.name)
+        .filter(Boolean);
+
+      figma.ui.postMessage({ type: 'COMPLETE', result, selectedNames } as PluginToUiMessage);
     } catch (err) {
       figma.ui.postMessage({
         type: 'ERROR',

@@ -33,6 +33,6 @@ export function extractGridStyles(): RawGridStyle[] {
   return (figma.getLocalGridStyles() as any[]).map((s: any) => ({
     id: s.id as string,
     name: s.name as string,
-    grids: s.grids,
+    grids: s.layoutGrids,
   }));
 }

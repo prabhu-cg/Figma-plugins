@@ -5,7 +5,7 @@ export const colors = {
   bg: '#ffffff',
   surface: '#fafafa',
   border: '#eeeeee',
-  borderHover: '#EE661D',
+  borderHover: '#C74504',
   accent: '#18a0fb',
   accentHover: '#0d8ee8',
   textPrimary: '#1e1e1e',
@@ -17,10 +17,10 @@ export const colors = {
   info: '#18a0fb',
   disabled: '#cccccc',
   hoverBg: '#FFF9EB',
-  hoverBorder: '#EE661D',
+  hoverBorder: '#C74504',
   badgeBg: '#FFF9EB',
-  badgeBorder: '#EE661D',
-  badgeText: '#EE661D',
+  badgeBorder: '#C74504',
+  badgeText: '#C74504',
 };
 
 export const STEP_LABELS: Record<ProgressStep, string> = {
@@ -133,7 +133,7 @@ export const buttonStyle = {
   padding: '10px 16px',
   borderRadius: 6,
   border: 'none',
-  background: '#EE661D',
+  background: '#C74504',
   color: '#ffffff',
   ...baseFont,
   fontWeight: 500,
@@ -144,7 +144,7 @@ export const buttonStyle = {
 
 export const buttonHoverStyle = {
   ...buttonStyle,
-  background: '#D65010',
+  background: '#A93A03',
   color: '#ffffff',
 };
 
@@ -441,3 +441,45 @@ export const errorMessageStyle = {
   maxWidth: 280,
   lineHeight: 1.4,
 };
+
+export const toggleSwitchStyle = (isEnabled: boolean) => ({
+  position: 'relative' as const,
+  display: 'inline-flex' as const,
+  width: 40,
+  height: 24,
+  background: isEnabled ? colors.accent : colors.border,
+  border: 'none',
+  borderRadius: 12,
+  padding: 2,
+  cursor: 'pointer',
+  transition: 'background 0.2s ease',
+  flexShrink: 0,
+});
+
+export const toggleSwitchThumbStyle = (isEnabled: boolean) => ({
+  position: 'absolute' as const,
+  top: 2,
+  left: isEnabled ? 'calc(100% - 22px)' : 2,
+  width: 20,
+  height: 20,
+  background: '#ffffff',
+  borderRadius: '50%',
+  transition: 'left 0.2s ease',
+  boxShadow: '0 2px 4px rgba(0, 0, 0, 0.1)',
+});
+
+// Add global keyframe animation for spinner
+if (typeof document !== 'undefined') {
+  const style = document.createElement('style');
+  style.textContent = `
+    @keyframes spin {
+      from {
+        transform: rotate(0deg);
+      }
+      to {
+        transform: rotate(360deg);
+      }
+    }
+  `;
+  document.head.appendChild(style);
+}

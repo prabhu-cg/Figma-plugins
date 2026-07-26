@@ -8,30 +8,37 @@ export type ProgressStep =
   | 'RENDERING_FIGMA_PAGE'
   | 'EXPORTING_FILES';
 
+// Which sections to include in the generated Figma spec. The three core
+// sections default on; the rest default off. `exportDataJson` additionally
+// downloads the raw manifest as JSON.
 export interface GenerationOptions {
-  exportFigmaPage: boolean;
-  exportMarkdown: boolean;
-  exportHtml: boolean;
-  exportJson: boolean;
+  includeAnatomy?: boolean;
+  includeProps?: boolean;
+  includeAccessibility?: boolean;
+  includeFoundations?: boolean;
+  includeModes?: boolean;
+  exportDataJson?: boolean;
+  // Theme the spec's accent colors from the file's own color tokens instead of
+  // the built-in brand palette.
+  themeFromDesignSystem?: boolean;
 }
 
 export interface GenerationResult {
   manifest: RootManifest;
   exports: {
-    markdown?: string;
-    html?: string;
-    json?: string;
     figmaPageId?: string;
+    json?: string;
   };
 }
 
 export type PluginToUiMessage =
-  | { type: 'SELECTION_CHANGED'; count: number }
+  | { type: 'SELECTION_CHANGED'; count: number; selectedNames?: string[] }
   | { type: 'PROGRESS'; step: ProgressStep; index: number; total: number; percent: number }
-  | { type: 'COMPLETE'; result: GenerationResult }
+  | { type: 'COMPLETE'; result: GenerationResult; selectedNames?: string[] }
   | { type: 'ERROR'; message: string };
 
 export type UiToPluginMessage =
   | { type: 'GENERATE'; options: GenerationOptions }
   | { type: 'NAVIGATE_TO_PAGE'; pageId: string }
-  | { type: 'CANCEL' };
+  | { type: 'CANCEL' }
+  | { type: 'READY' };

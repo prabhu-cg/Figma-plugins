@@ -1,15 +1,13 @@
 import type { FoundationsSchema } from '@/types/schemas';
 import { validateSelection, createErrorResult } from './validator';
 import { extractComponentDocumentation } from './extractor';
-import { generateMarkdown } from './generators/markdown-generator';
-import { separateIconsFromComponents } from './generators/icon-utils';
 import type { ComponentDocumentation, DocumentationResult, ExtractionContext } from './types';
 
 export async function generateComponentDocumentation(
   selection: readonly any[],
-  options: { exportMarkdown?: boolean; markdownMode?: 'selected' | 'current-page' | 'full-system' } = {},
+  _options: Record<string, any> = {},
   context: ExtractionContext = { components: [], variantsByComponentId: {} },
-  foundations?: FoundationsSchema
+  _foundations?: FoundationsSchema
 ): Promise<DocumentationResult> {
   // Validate selection
   const validation = validateSelection(selection);
@@ -38,26 +36,6 @@ export async function generateComponentDocumentation(
     variantCounts[component.id] = variants.length;
   }
 
-  // Generate exports
-  const exports: Record<string, string> = {};
-
-  if (options.exportMarkdown !== false) {
-    // Only include foundations for full-system markdown
-    const includeFoundations = options.markdownMode === 'full-system';
-
-    // Separate icons from regular components for full-system mode
-    let componentsToRender = componentsData;
-    let iconLibraryData = undefined;
-
-    if (includeFoundations) {
-      const { regularComponents, iconLibrary } = separateIconsFromComponents(componentsData);
-      componentsToRender = regularComponents;
-      iconLibraryData = iconLibrary || undefined;
-    }
-
-    exports.markdown = generateMarkdown(componentsToRender, foundations, includeFoundations, iconLibraryData);
-  }
-
   // Build UI metadata with actual variant counts
   const uiComponents = validComponents.map((component) => {
     const comp = componentsData.find((c) => c.name === component.name);
@@ -77,7 +55,6 @@ export async function generateComponentDocumentation(
   return {
     valid: true,
     components: componentsData,
-    markdown: exports.markdown,
     ui: {
       components: uiComponents,
     },

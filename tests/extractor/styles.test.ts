@@ -71,9 +71,9 @@ describe('extractGridStyles', () => {
     expect(extractGridStyles()).toEqual([]);
   });
 
-  it('maps grid style id and grids array', () => {
+  it('maps grid style id and layoutGrids array', () => {
     (global as any).figma.getLocalGridStyles.mockReturnValue([
-      { id: 'grid-1', name: 'grid/desktop', grids: [{ pattern: 'COLUMNS', count: 12, gutterSize: 16 }] },
+      { id: 'grid-1', name: 'grid/desktop', layoutGrids: [{ pattern: 'COLUMNS', count: 12, gutterSize: 16 }] },
     ]);
     const result = extractGridStyles();
     expect(result[0].id).toBe('grid-1');
