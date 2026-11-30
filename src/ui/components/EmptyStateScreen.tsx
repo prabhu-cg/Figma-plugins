@@ -21,7 +21,7 @@ export function EmptyStateScreen() {
           justifyContent: 'center',
           padding: '16px',
           overflow: 'auto',
-          background: '#FAFAFA',
+          background: colors.surface,
         }}
       >
         <div
@@ -38,14 +38,14 @@ export function EmptyStateScreen() {
               width: 56,
               height: 56,
               borderRadius: '50%',
-              background: '#FFF9EB',
+              background: colors.hoverBg,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               marginBottom: 8,
             }}
           >
-            <Cursor size={32} color={colors.textPrimary} weight="regular" />
+            <Cursor size={28} color={colors.accent} weight="regular" />
           </div>
 
           <div>
@@ -57,38 +57,45 @@ export function EmptyStateScreen() {
                 marginBottom: 8,
               }}
             >
-              Ready to document?
+              Select a component
             </div>
             <div
               style={{
                 fontSize: 13,
                 color: colors.textSecondary,
                 lineHeight: 1.5,
+                maxWidth: 280,
               }}
             >
-              Select one or more frames in your Figma file to extract and document your design system.
+              Documint turns it into a spec page: anatomy, properties, variants and accessibility.
             </div>
           </div>
 
-          <div
+          <ol
             style={{
-              marginTop: 8,
-              padding: '10px 12px',
-              background: 'rgba(238, 102, 29, 0.1)',
-              borderRadius: 6,
-              border: '1px solid rgba(238, 102, 29, 0.2)',
+              margin: '8px 0 0',
+              padding: 0,
+              listStyle: 'none',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+              textAlign: 'left',
+              fontSize: 12,
+              color: colors.textSecondary,
+              lineHeight: 1.4,
             }}
           >
-            <div
-              style={{
-                fontSize: 11,
-                color: colors.textSecondary,
-                lineHeight: 1.4,
-              }}
-            >
-              💡 <strong>Tip:</strong> Select design system components, typography frames, or color palettes.
-            </div>
-          </div>
+            {['Select a component or component set', 'Choose the sections to include', 'Generate the spec page'].map((t, i) => (
+              <li key={t} style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                <span style={{
+                  width: 20, height: 20, borderRadius: '50%', background: colors.hoverBg,
+                  color: colors.accent, fontSize: 11, fontWeight: 600,
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+                }}>{i + 1}</span>
+                {t}
+              </li>
+            ))}
+          </ol>
         </div>
       </div>
     </div>

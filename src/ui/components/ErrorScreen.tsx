@@ -1,4 +1,5 @@
 import React from 'react';
+import { Warning } from 'phosphor-react';
 import {
   centerColumnStyle,
   errorCircleStyle,
@@ -28,7 +29,7 @@ function getErrorGuidance(message: string): { title: string; solution: string } 
     };
   }
   return {
-    title: 'Documentation Generation Error',
+    title: 'Spec generation failed',
     solution: 'Check your selection and try again.',
   };
 }
@@ -56,21 +57,21 @@ export function ErrorScreen({ message, selectionCount, onRetry }: ErrorScreenPro
         minHeight: 0,
       }}>
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16, textAlign: 'center' }}>
-          <div style={errorCircleStyle}>✕</div>
+          <div style={errorCircleStyle} aria-hidden="true"><Warning size={26} weight="bold" /></div>
 
           <div>
-            <div style={{ fontSize: 13, fontWeight: 600, color: '#333', marginBottom: 6 }}>
+            <div style={{ fontSize: 13, fontWeight: 600, color: colors.textPrimary, marginBottom: 6 }}>
               {guidance.title}
             </div>
-            <div style={{ fontSize: 11, color: '#666', lineHeight: 1.5, marginBottom: 8 }}>
+            <div style={{ fontSize: 12, color: colors.textSecondary, lineHeight: 1.5, marginBottom: 8 }}>
               {guidance.solution}
             </div>
-            <div style={{ fontSize: 10, color: '#999', lineHeight: 1.4, backgroundColor: '#F5F5F5', padding: '8px 10px', borderRadius: 4, borderLeft: '3px solid #FF6B6B' }}>
+            <div style={{ fontSize: 11, color: colors.textSecondary, lineHeight: 1.4, backgroundColor: colors.surface, border: `1px solid ${colors.border}`, padding: '8px 10px', borderRadius: 6, textAlign: 'left' as const, wordBreak: 'break-word' as const }}>
               Technical: {message}
             </div>
           </div>
 
-          <div style={{ textAlign: 'center', fontSize: 11, color: '#999' }}>
+          <div style={{ textAlign: 'center', fontSize: 12, color: colors.textTertiary }}>
             {selectionCount > 0 ? `${selectionCount} component${selectionCount !== 1 ? 's' : ''} still selected` : 'No components selected'}
           </div>
         </div>
@@ -90,7 +91,7 @@ export function ErrorScreen({ message, selectionCount, onRetry }: ErrorScreenPro
           onMouseEnter={() => setIsHovering(true)}
           onMouseLeave={() => setIsHovering(false)}
         >
-          Try Again
+          Try again
         </button>
       </div>
     </div>

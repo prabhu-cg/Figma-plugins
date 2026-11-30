@@ -3,7 +3,7 @@
 import { generateDocumentation } from './controller';
 import type { UiToPluginMessage, PluginToUiMessage } from '@/types/messages';
 
-figma.showUI(__html__, { width: 400, height: 464 });
+figma.showUI(__html__, { width: 400, height: 560 });
 
 function postSelection() {
   const selectedNames = figma.currentPage.selection

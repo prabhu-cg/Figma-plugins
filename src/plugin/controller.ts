@@ -52,7 +52,7 @@ function serializeForPostMessage(obj: any): any {
 // through COMPONENT / COMPONENT_SET as-is, and resolves an INSTANCE to its
 // main component — or, when that main is a variant, to its parent
 // COMPONENT_SET — so selecting a placed instance on the canvas works too.
-function resolveSelectionToComponents(selection: readonly any[]): any[] {
+async function resolveSelectionToComponents(selection: readonly any[]): Promise<any[]> {
   const out: any[] = [];
   const seen = new Set<string>();
   const add = (n: any) => {
@@ -67,8 +67,10 @@ function resolveSelectionToComponents(selection: readonly any[]): any[] {
     if (node.type === 'COMPONENT' || node.type === 'COMPONENT_SET') {
       add(node);
     } else if (node.type === 'INSTANCE') {
+      // mainComponent is write-only under dynamic-page document access
+      // (Figma's current default), so it must be read asynchronously.
       let main: any = null;
-      try { main = node.mainComponent || null; } catch (_) { main = null; }
+      try { main = await node.getMainComponentAsync(); } catch (_) { main = null; }
       if (main) {
         add(main.parent && main.parent.type === 'COMPONENT_SET' ? main.parent : main);
       }
@@ -85,7 +87,7 @@ export async function generateDocumentation(
   options: GenerationOptions,
   onProgress: (step: ProgressStep, index: number, total: number) => void
 ): Promise<GenerationResult> {
-  const componentSelection = resolveSelectionToComponents(selection);
+  const componentSelection = await resolveSelectionToComponents(selection);
   if (componentSelection.length === 0) {
     throw new Error('Select a component, component set, or an instance of one to document.');
   }
@@ -264,6 +266,9 @@ export async function generateDocumentation(
       includeFoundations: options.includeFoundations,
       includeModes: options.includeModes,
       themeFromDesignSystem: options.themeFromDesignSystem,
+      includeHealth: options.includeHealth,
+      includeResize: options.includeResize,
+      includeRedlines: options.includeRedlines,
     });
 
     const exports: GenerationResult['exports'] = {};

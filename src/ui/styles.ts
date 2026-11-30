@@ -3,22 +3,22 @@ import type { ProgressStep } from '@/types/messages';
 // Figma native design palette
 export const colors = {
   bg: '#ffffff',
-  surface: '#fafafa',
-  border: '#eeeeee',
+  surface: '#F8F8FA',
+  border: '#E6E6E8',
   borderHover: '#C74504',
-  accent: '#18a0fb',
-  accentHover: '#0d8ee8',
+  accent: '#C74504',
+  accentHover: '#A93A03',
   textPrimary: '#1e1e1e',
-  textSecondary: '#666666',
-  textTertiary: '#999999',
-  error: '#f24822',
+  textSecondary: '#5E5E63',
+  textTertiary: '#757579',
+  error: '#C72929',
   warning: '#ffa800',
   success: '#1bc47d',
-  info: '#18a0fb',
-  disabled: '#cccccc',
-  hoverBg: '#FFF9EB',
+  info: '#C74504',
+  disabled: '#C4C4C8',
+  hoverBg: '#FFF7EC',
   hoverBorder: '#C74504',
-  badgeBg: '#FFF9EB',
+  badgeBg: '#FFF7EC',
   badgeBorder: '#C74504',
   badgeText: '#C74504',
 };
@@ -33,7 +33,7 @@ export const STEP_LABELS: Record<ProgressStep, string> = {
 };
 
 export const baseFont = {
-  fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+  fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
   fontSize: 12,
 };
 
@@ -42,7 +42,7 @@ export const containerStyle = {
   height: '100%',
   display: 'flex' as const,
   flexDirection: 'column' as const,
-  background: '#FAFAFA',
+  background: colors.surface,
   color: colors.textPrimary,
   ...baseFont,
   boxSizing: 'border-box' as const,
@@ -126,7 +126,7 @@ export const screenStyle = {
   overflow: 'auto' as const,
   padding: 16,
   gap: 12,
-  background: '#FAFAFA',
+  background: colors.surface,
 };
 
 export const buttonStyle = {
@@ -139,7 +139,7 @@ export const buttonStyle = {
   fontWeight: 500,
   fontSize: 13,
   cursor: 'pointer',
-  transition: 'all 0.2s ease',
+  transition: 'background-color 0.15s ease-out, border-color 0.15s ease-out',
 };
 
 export const buttonHoverStyle = {
@@ -165,7 +165,7 @@ export const ghostButtonStyle = {
   fontSize: 13,
   fontWeight: 500,
   cursor: 'pointer',
-  transition: 'all 0.2s ease',
+  transition: 'background-color 0.15s ease-out, border-color 0.15s ease-out',
 };
 
 export const sectionLabelStyle = {
@@ -184,7 +184,7 @@ export const exportCardStyle = {
   border: `2px solid ${colors.border}`,
   background: colors.bg,
   cursor: 'pointer',
-  transition: 'all 0.2s ease',
+  transition: 'background-color 0.15s ease-out, border-color 0.15s ease-out',
   display: 'flex' as const,
   gap: 12,
   alignItems: 'flex-start' as const,
@@ -230,10 +230,12 @@ export const progressBarContainerStyle = {
 };
 
 export const progressBarFillStyle = (percent: number) => ({
-  width: `${percent}%`,
+  width: '100%',
   height: '100%',
   background: colors.accent,
-  transition: 'width 0.4s ease',
+  transformOrigin: 'left center',
+  transform: `scaleX(${percent / 100})`,
+  transition: 'transform 0.4s cubic-bezier(0.22, 1, 0.36, 1)',
 });
 
 export const progressTextStyle = {
@@ -270,7 +272,7 @@ export const tabButtonStyle = {
   fontWeight: 500,
   cursor: 'pointer',
   borderBottom: `2px solid transparent`,
-  transition: 'all 0.2s ease',
+  transition: 'background-color 0.15s ease-out, border-color 0.15s ease-out',
 };
 
 export const tabButtonActiveStyle = {
@@ -472,6 +474,15 @@ export const toggleSwitchThumbStyle = (isEnabled: boolean) => ({
 if (typeof document !== 'undefined') {
   const style = document.createElement('style');
   style.textContent = `
+    .dm-option { cursor: pointer; transition: background-color 0.15s ease-out, border-color 0.15s ease-out; }
+    .dm-option:hover { background: #FFF7EC; }
+    .dm-option:has(input:checked) { border-color: #C74504; background: #FFF7EC; }
+    .dm-option:has(input:focus-visible), button:focus-visible { outline: 2px solid #C74504; outline-offset: 2px; }
+    .dm-option input { position: absolute; opacity: 0; pointer-events: none; }
+    .dm-option .dm-check { transition: background-color 0.15s ease-out, border-color 0.15s ease-out; }
+    .dm-option input:checked + .dm-check { background: #C74504; border-color: #C74504; }
+    ::selection { background: #FFE3CC; }
+    @media (prefers-reduced-motion: reduce) { * { animation-duration: 1ms !important; transition-duration: 1ms !important; } }
     @keyframes spin {
       from {
         transform: rotate(0deg);

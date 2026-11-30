@@ -8,6 +8,9 @@ import {
   BracketsCurly,
   Eyedropper,
   Check,
+  Coins,
+  ArrowsHorizontal,
+  Ruler,
 } from 'phosphor-react';
 import type { GenerationOptions, ProgressStep } from '@/types/messages';
 import {
@@ -26,8 +29,8 @@ function SpinnerRing() {
       width: 14,
       height: 14,
       borderRadius: '50%',
-      border: '2px solid rgba(102,102,102,0.25)',
-      borderTopColor: '#666666',
+      border: '2px solid rgba(94,94,99,0.25)',
+      borderTopColor: '#5E5E63',
       animation: 'spin 0.75s linear infinite',
       flexShrink: 0,
     }} />
@@ -72,28 +75,46 @@ const CORE_SECTIONS: SectionDef[] = [
   {
     key: 'includeAccessibility',
     title: 'Accessibility',
-    description: 'Inferred role, keyboard & ARIA guidance, contrast and target-size checks',
+    description: 'Inferred role, keyboard and ARIA guidance, target size, and text contrast in every state and mode',
     icon: <Wheelchair {...iconProps} />,
+  },
+  {
+    key: 'includeHealth',
+    title: 'Token coverage',
+    description: 'How much of the component uses tokens and styles, and which fixed values match an existing token',
+    icon: <Coins {...iconProps} />,
   },
 ];
 
 const OPTIONAL_SECTIONS: SectionDef[] = [
   {
+    key: 'includeResize',
+    title: 'Resizing',
+    description: 'Shows the component at a narrow, default and wide width, and flags overflow',
+    icon: <ArrowsHorizontal {...iconProps} />,
+  },
+  {
+    key: 'includeRedlines',
+    title: 'Redlines',
+    description: 'Measures padding and gaps directly on the component',
+    icon: <Ruler {...iconProps} />,
+  },
+  {
     key: 'includeFoundations',
     title: 'Foundations',
-    description: 'Colors, typography and spacing tokens used across the selection',
+    description: 'Adds a page listing the color, text and spacing styles and variables in your file',
     icon: <Palette {...iconProps} />,
   },
   {
     key: 'includeModes',
     title: 'Modes',
-    description: 'Variable modes (e.g. light / dark) documented side by side',
+    description: 'Shows the component in each variable mode, like Light and Dark. Needs a variable collection with 2+ modes',
     icon: <CircleHalf {...iconProps} />,
   },
   {
     key: 'themeFromDesignSystem',
     title: 'Match design system colors',
-    description: "Theme the spec's accent from a primary/brand color in your color tokens (falls back to the default)",
+    description: "Colors the spec page (header rule, markers) with your brand color instead of Documint orange. Falls back if none is found",
     icon: <Eyedropper {...iconProps} />,
   },
   {
@@ -128,78 +149,58 @@ export function IdleScreen({
 
   const renderCard = (section: SectionDef) => {
     const isChecked = !!options[section.key];
-    const isHovered = hoveredCard === section.key;
     return (
-      <div
+      <label
         key={section.key}
-        onClick={() => toggle(section.key)}
-        onMouseEnter={() => setHoveredCard(section.key)}
-        onMouseLeave={() => setHoveredCard(null)}
+        className="dm-option"
         style={{
-          ...exportCardStyle,
-          ...(isHovered && !isChecked ? exportCardHoverStyle : {}),
-          ...(isChecked ? { border: `2px solid ${colors.borderHover}`, background: colors.hoverBg } : {}),
+          position: 'relative',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 12,
+          padding: '10px 12px',
+          borderRadius: 8,
+          border: `1px solid ${isChecked ? colors.borderHover : colors.border}`,
+          background: isChecked ? colors.hoverBg : colors.bg,
         }}
       >
-        {/* Icon */}
-        <div
+        <input
+          type="checkbox"
+          checked={isChecked}
+          onChange={() => toggle(section.key)}
+        />
+        <span
+          className="dm-check"
+          aria-hidden="true"
           style={{
             flexShrink: 0,
-            width: 40,
-            height: 40,
+            width: 18,
+            height: 18,
+            borderRadius: 5,
+            border: `1.5px solid ${isChecked ? colors.borderHover : colors.textTertiary}`,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            borderRadius: 8,
-            backgroundColor: isChecked ? colors.hoverBg : '#F5F5F5',
           }}
         >
-          {section.icon}
-        </div>
-
-        {/* Text */}
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 12, fontWeight: 600, color: colors.textPrimary, marginBottom: 4 }}>
+          {isChecked && <Check size={12} color="white" weight="bold" />}
+        </span>
+        <span style={{ flex: 1, minWidth: 0 }}>
+          <span style={{ display: 'block', fontSize: 13, fontWeight: 600, color: colors.textPrimary, marginBottom: 2 }}>
             {section.title}
-          </div>
-          <div style={{ fontSize: 11, color: colors.textSecondary, lineHeight: 1.5 }}>
+          </span>
+          <span style={{ display: 'block', fontSize: 12, color: colors.textSecondary, lineHeight: 1.4 }}>
             {section.description}
-          </div>
-        </div>
-
-        {/* Checkbox indicator */}
-        <div
-          style={{
-            flexShrink: 0,
-            width: 22,
-            height: 22,
-            borderRadius: '50%',
-            border: isChecked ? 'none' : `2px solid ${colors.border}`,
-            backgroundColor: isChecked ? colors.borderHover : 'transparent',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            transition: 'all 0.15s',
-          }}
-        >
-          {isChecked && <Check size={13} color="white" weight="bold" />}
-        </div>
-      </div>
+          </span>
+        </span>
+      </label>
     );
   };
 
-  const sectionHeader = (label: string, sublabel: string) => (
-    <div style={{ marginTop: 4, marginBottom: 2 }}>
-      <div style={{
-        fontSize: 9,
-        fontWeight: 700,
-        color: colors.textTertiary,
-        textTransform: 'uppercase' as const,
-        letterSpacing: 0.8,
-      }}>
-        {label}
-      </div>
-      <div style={{ fontSize: 10, color: colors.textTertiary }}>{sublabel}</div>
+  const groupHeader = (label: string, sublabel: string) => (
+    <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 8 }}>
+      <h2 style={{ margin: 0, fontSize: 12, fontWeight: 600, color: colors.textPrimary }}>{label}</h2>
+      <span style={{ fontSize: 12, color: colors.textTertiary }}>{sublabel}</span>
     </div>
   );
 
@@ -251,21 +252,21 @@ export function IdleScreen({
           minHeight: 0,
         }}>
           <div style={{ marginBottom: 2 }}>
-            <div style={{ fontSize: 13, fontWeight: 600, color: colors.textPrimary, marginBottom: 2 }}>
+            <div style={{ fontSize: 14, fontWeight: 600, color: colors.textPrimary, marginBottom: 2 }}>
               Choose what to document
             </div>
-            <div style={{ fontSize: 11, color: colors.textSecondary, lineHeight: 1.4 }}>
-              A Figma spec page is generated for your selection with the sections you pick
+            <div style={{ fontSize: 12, color: colors.textSecondary, lineHeight: 1.4 }}>
+              Pick the sections for your spec page.
             </div>
           </div>
 
-          {sectionHeader('Core sections', 'Included by default')}
-          {CORE_SECTIONS.map(renderCard)}
+          {groupHeader('Core', 'On by default')}
+          <div role="group" aria-label="Core sections" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>{CORE_SECTIONS.map(renderCard)}</div>
 
-          {sectionHeader('Optional', 'Off by default')}
-          {OPTIONAL_SECTIONS.map(renderCard)}
+          {groupHeader('Optional', 'Off by default')}
+          <div role="group" aria-label="Optional sections" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>{OPTIONAL_SECTIONS.map(renderCard)}</div>
 
-          <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
+          
         </div>
       )}
 
@@ -273,13 +274,15 @@ export function IdleScreen({
       <div style={{ padding: '12px 16px 16px', flexShrink: 0, borderTop: `1px solid ${colors.border}` }}>
         {isMinting ? (
           <>
-            <div style={{ height: 3, borderRadius: 2, backgroundColor: colors.border, overflow: 'hidden', marginBottom: 8 }}>
+            <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={mintingPercent ?? 0} aria-label="Generating spec" style={{ height: 4, borderRadius: 2, backgroundColor: colors.border, overflow: 'hidden', marginBottom: 8 }}>
               <div style={{
                 height: '100%',
                 borderRadius: 2,
                 backgroundColor: colors.borderHover,
-                width: `${mintingPercent ?? 0}%`,
-                transition: 'width 0.4s ease',
+                width: '100%',
+                transformOrigin: 'left center',
+                transform: `scaleX(${(mintingPercent ?? 0) / 100})`,
+                transition: 'transform 0.4s cubic-bezier(0.22, 1, 0.36, 1)',
               }} />
             </div>
             <button
@@ -289,7 +292,7 @@ export function IdleScreen({
                 height: 40,
                 borderRadius: 6,
                 border: `1px solid ${colors.border}`,
-                background: '#f5f5f5',
+                background: colors.surface,
                 cursor: 'pointer',
                 display: 'flex',
                 alignItems: 'center',
@@ -299,14 +302,14 @@ export function IdleScreen({
               }}
             >
               <SpinnerRing />
-              <span style={{ flex: 1, textAlign: 'left', fontSize: 12, color: colors.textSecondary }}>
+              <span style={{ flex: 1, textAlign: 'left', fontSize: 12, color: colors.textPrimary }}>
                 {mintingStep ? STEP_LABELS[mintingStep] : 'Generating…'}
               </span>
-              <span style={{ fontSize: 11, color: colors.textTertiary, marginRight: 8 }}>
+              <span style={{ fontSize: 12, color: colors.textSecondary, marginRight: 8 }}>
                 {mintingPercent ?? 0}%
               </span>
               <span style={{
-                fontSize: 11,
+                fontSize: 12,
                 fontWeight: 600,
                 color: colors.textSecondary,
                 borderLeft: `1px solid ${colors.border}`,
@@ -318,8 +321,8 @@ export function IdleScreen({
           </>
         ) : (
           <>
-            <div style={{ textAlign: 'center', marginBottom: 8, fontSize: 11, color: colors.textSecondary }}>
-              {selectionCount} item{selectionCount !== 1 ? 's' : ''} selected
+            <div style={{ textAlign: 'center', marginBottom: 8, fontSize: 12, color: colors.textSecondary }}>
+              {selectionCount} item{selectionCount !== 1 ? 's' : ''} selected · {selectedCount} section{selectedCount !== 1 ? 's' : ''}
             </div>
             <button
               onClick={onGenerate}

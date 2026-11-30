@@ -4,6 +4,9 @@ import {
   createPropertyGrid,
   createPropertyCards,
   createTokenChip,
+  createSpecLine,
+  formatSpecValue,
+  createPropsTable,
   createFrame,
   createText,
   createDivider,
@@ -11,16 +14,27 @@ import {
   DESIGN,
   specIconForLabel,
 } from './figma-primitives';
+import {
+  renderHealthSection,
+  renderChangesSection,
+  renderResizeSection,
+  renderContrastSection,
+  auditContrastSet,
+  renderRedlineSection,
+  buildSnapshot,
+  loadSnapshot,
+  saveSnapshot,
+} from './figma-insights';
 import { inferAnatomyRole, possibleAriaAttributes } from '../inference/anatomy-mapper';
 
 const DOC_WIDTH = 720;
-const DOC_PADDING = DESIGN.spacing.xl;
+const DOC_PADDING = 40;
 
 // Cap for the anatomy DIAGRAM only — a leader-line callout diagram can't stay
 // legible past ~20 numbered badges, so beyond this the diagram annotates the
 // first N parts and points readers to the full list. The list itself is NOT
 // capped: it scales vertically and shows every part, so nothing is hidden.
-const MAX_DIAGRAM_ANNOTATIONS = 20;
+const MAX_DIAGRAM_ANNOTATIONS = 24;
 
 // ── Utilities ─────────────────────────────────────────────────────────────────
 
@@ -142,7 +156,8 @@ function deriveAccentFromComponent(selectedNode: any): { r: number; g: number; b
   return tally.sort((a, b) => (b.area - a.area) || (colorChroma(b.c) - colorChroma(a.c)))[0].c;
 }
 
-function applyDocTheme(foundations: any, selectedNode: any, useDesignSystem: boolean): void {
+function applyDocTheme(foundations: any, selectedNode: any, useDesignSystem: boolean): boolean {
+  let matched = false;
   let primary = BRAND_PRIMARY;
   let secondary = BRAND_SECONDARY;
 
@@ -153,11 +168,13 @@ function applyDocTheme(foundations: any, selectedNode: any, useDesignSystem: boo
     if (derived) {
       primary = derived;
       secondary = tintTowardWhite(derived, 0.92); // light wash of the accent
+      matched = true;
     }
   }
 
   DESIGN.colors.primary = primary;
   DESIGN.colors.secondary = secondary;
+  return matched;
 }
 
 // Resolve fill variable name from boundVariables (returns null if not bound)
@@ -471,6 +488,7 @@ interface CompPropDef {
   value: string;
   kind: string;
   values?: string[];  // possible values, for props that can be visually diffed (Variant/Boolean)
+  defaultValue?: string;
 }
 
 function extractAllComponentProperties(node: any): CompPropDef[] {
@@ -485,13 +503,13 @@ function extractAllComponentProperties(node: any): CompPropDef[] {
 
       if (kind === 'VARIANT') {
         const values: string[] = def.variantOptions || [];
-        props.push({ key, label: cleanKey, value: values.join('  ·  ') || '—', kind: 'Variant', values });
+        props.push({ key, label: cleanKey, value: values.join('  ·  ') || '—', kind: 'Variant', values, defaultValue: def.defaultValue !== undefined ? String(def.defaultValue) : values[0] });
       } else if (kind === 'BOOLEAN') {
         const defaultVal = def.defaultValue !== undefined ? (def.defaultValue ? 'true' : 'false') : '—';
-        props.push({ key, label: cleanKey, value: defaultVal, kind: 'Boolean', values: ['true', 'false'] });
+        props.push({ key, label: cleanKey, value: defaultVal, kind: 'Boolean', values: ['true', 'false'], defaultValue: defaultVal });
       } else if (kind === 'TEXT') {
         const val = def.defaultValue !== undefined ? String(def.defaultValue) : '—';
-        props.push({ key, label: cleanKey, value: val || '(empty)', kind: 'Text' });
+        props.push({ key, label: cleanKey, value: val || '(empty)', kind: 'Text', defaultValue: val || '(empty)' });
       } else if (kind === 'INSTANCE_SWAP') {
         const preferred: any[] = def.preferredValues || [];
         const val = preferred.length > 0
@@ -504,106 +522,325 @@ function extractAllComponentProperties(node: any): CompPropDef[] {
   return props;
 }
 
-// ── Per-property visual diff (instantiates the component once per value) ──────
+// ── Property exhibits ────────────────────────────────────────────────────────
 //
-// Mirrors renderModesSection's approach of instancing the same component
-// repeatedly and mutating it (there via variable mode, here via
-// instance.setProperties) to show a real, rendered side-by-side comparison
-// instead of just listing the possible values as text.
+// For each variant option / boolean toggle: render the component with only that
+// property changed, and list exactly what differs from the default — layer
+// shown/hidden, fill, size, text — then outline the affected layers on the art.
 
-const MAX_PROP_DIFF_VALUES = 6;
+interface NodeSnap {
+  visible: boolean;
+  specs: Record<string, string>;
+  box?: { x: number; y: number; w: number; h: number };
+}
 
-function renderPropertyDiffRow(parent: FrameNode, specSource: any, prop: CompPropDef): boolean {
+const SNAP_NODE_LIMIT = 150;
+const SNAP_SKIP_LABELS = new Set(['X', 'Y', 'Rotation', 'Constraint H', 'Constraint V', 'Primary axis align', 'Counter axis align', 'Clip content', 'Wrap']);
+
+function snapshotInstance(inst: any): Map<string, NodeSnap> {
+  const snap = new Map<string, NodeSnap>();
+  let count = 0;
+  const walk = (nodes: any[], parentKey: string) => {
+    const seen = new Map<string, number>();
+    for (const n of nodes) {
+      if (count++ > SNAP_NODE_LIMIT) return;
+      const nm = String(n.name || n.type);
+      const idx = seen.get(nm) || 0;
+      seen.set(nm, idx + 1);
+      const key = `${parentKey}/${nm}${idx ? `[${idx}]` : ''}`;
+      const visible = safeGet(() => n.visible) !== false;
+      const specs: Record<string, string> = {};
+      if (visible) {
+        try {
+          const sp = extractNodeSpecs(n);
+          [...sp.autoLayout, ...sp.appearance, ...sp.typography].forEach(({ label, value }) => {
+            if (!SNAP_SKIP_LABELS.has(label)) specs[label] = formatSpecValue(value);
+          });
+          if (n.type === 'TEXT') {
+            const chars = safeGet(() => n.characters);
+            if (typeof chars === 'string') specs['Text'] = `"${chars.length > 28 ? chars.slice(0, 27) + '…' : chars}"`;
+          }
+        } catch (_) { /* specs are best-effort */ }
+      }
+      const b = visible ? safeGet(() => n.absoluteBoundingBox) : undefined;
+      snap.set(key, { visible, specs, box: b ? { x: b.x, y: b.y, w: b.width, h: b.height } : undefined });
+      if (n.children && Array.isArray(n.children)) walk(n.children, key);
+    }
+  };
+  walk(Array.from(safeGet(() => inst.children) || []) as any[], '');
+  return snap;
+}
+
+interface LayerChange { layer: string; lines: string[]; box?: { x: number; y: number; w: number; h: number } }
+
+function diffSnapshots(base: Map<string, NodeSnap>, next: Map<string, NodeSnap>): LayerChange[] {
+  const out: LayerChange[] = [];
+  next.forEach((n, key) => {
+    const layer = key.split('/').pop()!.replace(/\[\d+\]$/, '');
+    const b = base.get(key);
+    if (n.visible && (!b || !b.visible)) {
+      out.push({ layer, lines: ['Shown'], box: n.box });
+    } else if (!n.visible && b && b.visible) {
+      out.push({ layer, lines: ['Hidden'] });
+    } else if (n.visible && b) {
+      const lines: string[] = [];
+      Object.keys(n.specs).forEach((label) => {
+        const from = b.specs[label];
+        const to = n.specs[label];
+        if (from !== to) lines.push(from ? `${label}  ${from} → ${to}` : `${label}  ${to}`);
+      });
+      Object.keys(b.specs).forEach((label) => {
+        if (n.specs[label] === undefined) lines.push(`${label}  ${b.specs[label]} → none`);
+      });
+      if (lines.length) out.push({ layer, lines, box: n.box });
+    }
+  });
+  return out;
+}
+
+const EXHIBIT_MAX_LAYERS = 4;
+const EXHIBIT_MAX_LINES = 3;
+
+function renderExhibit(
+  parent: FrameNode,
+  specSource: any,
+  cardW: number,
+  title: string,
+  tag: string | null,
+  setProps: Record<string, string | boolean>,
+  base: Map<string, NodeSnap> | null
+): Map<string, NodeSnap> | null {
   try {
-    const values = (prop.values || []).slice(0, MAX_PROP_DIFF_VALUES);
-    if (values.length < 2 || typeof specSource?.createInstance !== 'function') return false;
-
-    const propBlock = createFrame(parent, `Prop: ${prop.label}`, {
+    const card = createFrame(parent, `Exhibit: ${title}`, {
+      width: cardW,
       autoLayout: true,
       layoutMode: 'VERTICAL',
-      spacing: 8,
-    });
-    propBlock.layoutSizingHorizontal = 'FILL';
-
-    const headerRow = createFrame(propBlock, 'Prop Header', {
-      autoLayout: true,
-      layoutMode: 'HORIZONTAL',
-      spacing: DESIGN.spacing.xs,
-    });
-    headerRow.counterAxisAlignItems = 'CENTER';
-    createText(headerRow, prop.label, {
-      fontSize: DESIGN.typography.sizes.sm,
-      fontWeight: DESIGN.typography.weights.semibold,
-      color: DESIGN.colors.text,
-    });
-    const kindTag = createFrame(headerRow, 'Kind Tag', {
-      autoLayout: true,
-      layoutMode: 'HORIZONTAL',
-      padding: { top: 2, right: 6, bottom: 2, left: 6 },
-      background: { r: 0.93, g: 0.95, b: 0.99 },
-      cornerRadius: DESIGN.radius.sm,
-    });
-    createText(kindTag, prop.kind, {
-      fontSize: 9,
-      fontWeight: DESIGN.typography.weights.medium,
-      color: DESIGN.colors.primary,
-    });
-
-    const valuesRow = createFrame(propBlock, 'Prop Values Row', {
-      autoLayout: true,
-      layoutMode: 'HORIZONTAL',
-      spacing: DESIGN.spacing.md,
-      background: { r: 0.96, g: 0.97, b: 0.99 },
+      spacing: 0,
+      background: DESIGN.colors.white,
+      borderColor: DESIGN.colors.border,
+      borderWidth: 1,
       cornerRadius: DESIGN.radius.md,
+    });
+    card.clipsContent = true;
+
+    // Preview well
+    const well = createFrame(card, 'Preview', {
+      autoLayout: true,
+      layoutMode: 'VERTICAL',
+      padding: 20,
+      background: DESIGN.colors.background,
+    });
+    well.layoutSizingHorizontal = 'FILL';
+    well.counterAxisAlignItems = 'CENTER';
+    well.primaryAxisAlignItems = 'CENTER';
+
+    const instance = specSource.createInstance();
+    well.appendChild(instance);
+    if (Object.keys(setProps).length) instance.setProperties(setProps);
+    instance.layoutSizingHorizontal = 'HUG';
+    instance.layoutSizingVertical = 'HUG';
+
+    const snap = snapshotInstance(instance);
+    const changes = base ? diffSnapshots(base, snap) : [];
+
+    // Outline the layers that changed, on the artwork.
+    const instBox = safeGet(() => instance.absoluteBoundingBox);
+    if (instBox) {
+      changes.filter((c) => c.box).slice(0, 6).forEach((c) => {
+        try {
+          const o = figma.createRectangle();
+          o.name = `Changed: ${c.layer}`;
+          o.resize(Math.max(c.box!.w, 4) + 4, Math.max(c.box!.h, 4) + 4);
+          well.appendChild(o);
+          o.layoutPositioning = 'ABSOLUTE';
+          o.x = instance.x + (c.box!.x - instBox.x) - 2;
+          o.y = instance.y + (c.box!.y - instBox.y) - 2;
+          o.fills = [];
+          o.strokes = [{ type: 'SOLID', color: DESIGN.colors.primary }];
+          o.strokeWeight = 1.5;
+          o.dashPattern = [4, 3];
+          o.cornerRadius = 3;
+        } catch (_) { /* outline is cosmetic */ }
+      });
+    }
+
+    // Caption: title (+ tag) then the change list
+    const foot = createFrame(card, 'Caption', {
+      autoLayout: true,
+      layoutMode: 'VERTICAL',
+      spacing: DESIGN.spacing.sm,
       padding: DESIGN.spacing.md,
     });
-    valuesRow.layoutSizingHorizontal = 'FILL';
-    valuesRow.layoutWrap = 'WRAP';
-    valuesRow.counterAxisSpacing = DESIGN.spacing.md;
+    foot.layoutSizingHorizontal = 'FILL';
 
-    let rendered = 0;
-    for (const val of values) {
-      try {
-        const instance = specSource.createInstance();
-        if (!instance) continue;
+    const titleRow = createFrame(foot, 'Title Row', { autoLayout: true, layoutMode: 'HORIZONTAL', spacing: DESIGN.spacing.sm });
+    titleRow.counterAxisAlignItems = 'CENTER';
+    createText(titleRow, title, {
+      fontSize: DESIGN.typography.sizes.base,
+      fontWeight: DESIGN.typography.weights.semibold,
+      color: DESIGN.colors.text,
+    }).textAutoResize = 'WIDTH_AND_HEIGHT';
+    if (tag) {
+      createText(titleRow, tag, {
+        fontSize: DESIGN.typography.sizes.sm,
+        fontWeight: DESIGN.typography.weights.regular,
+        color: DESIGN.colors.textTertiary,
+      }).textAutoResize = 'WIDTH_AND_HEIGHT';
+    }
 
-        const card = createFrame(valuesRow, `${prop.label} = ${val}`, {
-          autoLayout: true,
-          layoutMode: 'VERTICAL',
-          spacing: 8,
-          padding: 12,
-          background: DESIGN.colors.white,
-          borderColor: DESIGN.colors.border,
-          borderWidth: 1,
-          cornerRadius: DESIGN.radius.sm,
-        });
-        card.counterAxisAlignItems = 'CENTER';
-        card.appendChild(instance);
-
-        const propValue: string | boolean = prop.kind === 'Boolean' ? val === 'true' : val;
-        instance.setProperties({ [prop.key]: propValue });
-        instance.layoutSizingHorizontal = 'HUG';
-        instance.layoutSizingVertical = 'HUG';
-
-        createText(card, val, {
-          fontSize: DESIGN.typography.sizes.xs,
-          fontWeight: DESIGN.typography.weights.semibold,
+    if (base) {
+      if (changes.length === 0) {
+        const t = createText(foot, 'No visible change from the default', {
+          fontSize: DESIGN.typography.sizes.sm,
+          fontWeight: DESIGN.typography.weights.regular,
           color: DESIGN.colors.textSecondary,
         });
-        rendered++;
-      } catch (_) { /* this value failed to apply — skip it, keep the rest */ }
+        t.textAutoResize = 'HEIGHT';
+        t.layoutSizingHorizontal = 'FILL';
+      } else {
+        changes.slice(0, EXHIBIT_MAX_LAYERS).forEach((c) => {
+          const group = createFrame(foot, `Change: ${c.layer}`, { autoLayout: true, layoutMode: 'VERTICAL', spacing: 2 });
+          group.layoutSizingHorizontal = 'FILL';
+          createText(group, c.layer, {
+            fontSize: DESIGN.typography.sizes.sm,
+            fontWeight: DESIGN.typography.weights.medium,
+            color: DESIGN.colors.primary,
+          }).textAutoResize = 'WIDTH_AND_HEIGHT';
+          const lines = c.lines.slice(0, EXHIBIT_MAX_LINES);
+          if (c.lines.length > EXHIBIT_MAX_LINES) lines.push(`+${c.lines.length - EXHIBIT_MAX_LINES} more`);
+          const t = createText(group, lines.join('\n'), {
+            fontSize: DESIGN.typography.sizes.sm,
+            fontWeight: DESIGN.typography.weights.regular,
+            color: DESIGN.colors.text,
+            lineHeight: DESIGN.typography.lineHeights.sm,
+          });
+          t.textAutoResize = 'HEIGHT';
+          t.layoutSizingHorizontal = 'FILL';
+        });
+        if (changes.length > EXHIBIT_MAX_LAYERS) {
+          createText(foot, `+${changes.length - EXHIBIT_MAX_LAYERS} more layers changed`, {
+            fontSize: DESIGN.typography.sizes.sm,
+            fontWeight: DESIGN.typography.weights.regular,
+            color: DESIGN.colors.textSecondary,
+          }).textAutoResize = 'WIDTH_AND_HEIGHT';
+        }
+      }
+    } else {
+      createText(foot, 'Baseline for comparison', {
+        fontSize: DESIGN.typography.sizes.sm,
+        fontWeight: DESIGN.typography.weights.regular,
+        color: DESIGN.colors.textSecondary,
+      }).textAutoResize = 'WIDTH_AND_HEIGHT';
     }
-
-    if (rendered < 2) {
-      // Couldn't actually render a meaningful comparison (e.g. setProperties
-      // rejected every value) — remove the block rather than show a
-      // near-empty or single-card "diff".
-      propBlock.remove();
-      return false;
-    }
-    return true;
+    return snap;
   } catch (_) {
-    return false;
+    return null;
+  }
+}
+
+const EXHIBIT_MAX_TOTAL = 24;
+const EXHIBIT_MAX_OPTIONS = 8;
+
+async function renderPropsSection(
+  docContainer: FrameNode,
+  defsSource: any,
+  specSource: any,
+  sectionWidth: number
+): Promise<void> {
+  const allProps = extractAllComponentProperties(defsSource);
+  if (allProps.length === 0) return;
+
+  const section = await createDocSection(
+    docContainer, 'Properties', sectionWidth,
+    'Every property, then what changes on the component when it is set.'
+  );
+
+  // 1. Reference table
+  await createPropsTable(section, allProps.map((p) => ({
+    name: p.label || '—',
+    type: p.kind,
+    defaultValue: p.defaultValue ?? '—',
+    options: p.kind === 'Variant' ? (p.values || []).join('  ·  ')
+      : p.kind === 'Boolean' ? 'true  ·  false'
+      : p.kind === 'Text' ? 'Any text'
+      : 'Any component',
+  })));
+
+  if (typeof specSource?.createInstance !== 'function') return;
+
+  // Baseline snapshot from a throwaway default instance.
+  let baseSnap: Map<string, NodeSnap> | null = null;
+  try {
+    const tmp = specSource.createInstance();
+    baseSnap = snapshotInstance(tmp);
+    tmp.remove();
+  } catch (_) { baseSnap = null; }
+  if (!baseSnap) return;
+
+  const GAP = DESIGN.spacing.md;
+  const instW = typeof specSource.width === 'number' ? specSource.width : 0;
+  const twoCol = instW > 0 && instW + 40 <= Math.floor((sectionWidth - GAP) / 2) - 2;
+  const cardW = twoCol ? Math.floor((sectionWidth - GAP) / 2) : sectionWidth;
+
+  let total = 0;
+  const makeGrid = (parent: FrameNode) => {
+    const grid = createFrame(parent, 'Exhibit Grid', { autoLayout: true, layoutMode: 'HORIZONTAL', spacing: GAP });
+    grid.layoutSizingHorizontal = 'FILL';
+    grid.layoutWrap = 'WRAP';
+    grid.counterAxisSpacing = GAP;
+    return grid;
+  };
+  const subHead = (parent: FrameNode, title: string, caption: string) => {
+    const h = createFrame(parent, 'Prop Head', { autoLayout: true, layoutMode: 'VERTICAL', spacing: 2 });
+    h.layoutSizingHorizontal = 'FILL';
+    createText(h, title, {
+      fontSize: DESIGN.typography.sizes.lg,
+      fontWeight: DESIGN.typography.weights.semibold,
+      color: DESIGN.colors.text,
+    }).textAutoResize = 'WIDTH_AND_HEIGHT';
+    createText(h, caption, {
+      fontSize: DESIGN.typography.sizes.sm,
+      fontWeight: DESIGN.typography.weights.regular,
+      color: DESIGN.colors.textSecondary,
+    }).textAutoResize = 'WIDTH_AND_HEIGHT';
+  };
+
+  // 2. One exhibit set per variant property: default first, then each option.
+  for (const prop of allProps.filter((p) => p.kind === 'Variant' && (p.values?.length || 0) >= 2)) {
+    if (total >= EXHIBIT_MAX_TOTAL) break;
+    const block = createFrame(section, `Prop: ${prop.label}`, { autoLayout: true, layoutMode: 'VERTICAL', spacing: DESIGN.spacing.md });
+    block.layoutSizingHorizontal = 'FILL';
+    subHead(block, prop.label, `Variant · default is ${prop.defaultValue}`);
+    const grid = makeGrid(block);
+
+    const opts = (prop.values || []).slice(0, EXHIBIT_MAX_OPTIONS);
+    const ordered = [prop.defaultValue, ...opts.filter((o) => o !== prop.defaultValue)].filter(Boolean) as string[];
+    let rendered = 0;
+    for (const val of ordered) {
+      if (total >= EXHIBIT_MAX_TOTAL) break;
+      const isDefault = val === prop.defaultValue;
+      const snap = renderExhibit(grid, specSource, cardW, val, isDefault ? 'default' : null,
+        isDefault ? {} : { [prop.key]: val }, isDefault ? null : baseSnap);
+      if (snap) { rendered++; total++; }
+    }
+    if (rendered < 2) block.remove();
+  }
+
+  // 3. Toggles: every boolean in one shared grid, set to its non-default value.
+  const bools = allProps.filter((p) => p.kind === 'Boolean');
+  if (bools.length > 0 && total < EXHIBIT_MAX_TOTAL) {
+    const block = createFrame(section, 'Prop: Toggles', { autoLayout: true, layoutMode: 'VERTICAL', spacing: DESIGN.spacing.md });
+    block.layoutSizingHorizontal = 'FILL';
+    subHead(block, 'Toggles', 'Each one switched away from its default.');
+    const grid = makeGrid(block);
+    let rendered = 0;
+    for (const prop of bools) {
+      if (total >= EXHIBIT_MAX_TOTAL) break;
+      const nextVal = prop.defaultValue !== 'true';
+      const snap = renderExhibit(grid, specSource, cardW, prop.label, nextVal ? 'on' : 'off', { [prop.key]: nextVal }, baseSnap);
+      if (snap) { rendered++; total++; }
+    }
+    if (rendered === 0) block.remove();
   }
 }
 
@@ -703,11 +940,12 @@ function createAnatomyDiagram(
   parent: FrameNode,
   selectedNode: any,
   anatomy: any[],
-  width: number
+  width: number,
+  opts?: { variant?: any; numberOffset?: number }
 ): void {
   // If anatomy is empty or incomplete, try to extract from the selected node directly
   let anatomyToUse = anatomy;
-  if (!anatomyToUse || anatomyToUse.length < 3) {
+  if (!opts?.variant && (!anatomyToUse || anatomyToUse.length < 3)) {
     // Get all nodes from the instance for more complete anatomy
     const defaultVariant = safeGet(() => selectedNode.defaultVariant);
     const sourceNode = defaultVariant || selectedNode;
@@ -725,19 +963,13 @@ function createAnatomyDiagram(
 
   if (!anatomyToUse || anatomyToUse.length === 0) return;
 
-  // Annotate only TOP-LEVEL parts (direct children, depth 0) on the diagram —
-  // leader lines to deeply-nested leaves are unreadable and rarely useful. The
-  // list below carries the full nested breakdown. Fall back to all parts only
-  // when depth info is unavailable (e.g. the instance-derived fallback above)
-  // or when every part is already top-level.
-  const topLevel = anatomyToUse.filter((p: any) => (p.depth ?? 0) === 0);
-  const usedDepthFilter = topLevel.length > 0 && topLevel.length < anatomyToUse.length;
-  const diagramSource = usedDepthFilter ? topLevel : anatomyToUse;
-  const renderedAnatomy = diagramSource.slice(0, MAX_DIAGRAM_ANNOTATIONS);
+  // Annotate every part, in tree order, so diagram numbers and list numbers
+  // are the same sequence (part N in the list is marker N on the diagram).
+  const renderedAnatomy = anatomyToUse.slice(0, MAX_DIAGRAM_ANNOTATIONS);
   const overflowCount = anatomyToUse.length - renderedAnatomy.length;
 
-  const BADGE = 20;
-  const STUB = 40;        // horizontal distance from component edge to badge
+  const BADGE = 22;
+  const STUB = 36;        // horizontal distance from component edge to badge
   const PADDING_V = 32;
 
   try {
@@ -747,7 +979,9 @@ function createAnatomyDiagram(
     // variant — otherwise parts that only exist in some variants (e.g. an icon
     // absent from the default `icon=none` variant) have no node to anchor to.
     let instance: InstanceNode | null = null;
-    if (selectedNode.type === 'COMPONENT_SET') {
+    if (opts?.variant) {
+      instance = (opts.variant as any).createInstance();
+    } else if (selectedNode.type === 'COMPONENT_SET') {
       const variantForDiagram =
         pickVariantForDiagram(selectedNode, renderedAnatomy) ||
         safeGet(() => selectedNode.defaultVariant);
@@ -765,7 +999,7 @@ function createAnatomyDiagram(
 
     // ── 2. Size the diagram frame ───────────────────────────────────────────
     const badgesEachSide = Math.ceil(renderedAnatomy.length / 2);
-    const minHForBadges = badgesEachSide * (BADGE + 8) + PADDING_V * 2;
+    const minHForBadges = Math.ceil(badgesEachSide * 1.3) * (BADGE + 6) + PADDING_V * 2;
     // Ensure minimum height of 400px to show complex component content properly
     const diagramH = Math.max(instH + PADDING_V * 2, minHForBadges, 400);
 
@@ -790,148 +1024,112 @@ function createAnatomyDiagram(
     instance.x = instX;
     instance.y = instY;
 
-    // ── 4. Helper: find any node in instance tree by name (recursive) ──────────
-    function findNodeInTree(nodes: any[], targetName: string): any | null {
-      if (!nodes) return null;
-      for (const node of nodes) {
-        if (node.name?.toLowerCase().trim() === targetName.toLowerCase().trim()) return node;
-        if (node.children) {
-          const found = findNodeInTree(node.children, targetName);
-          if (found) return found;
-        }
-      }
-      return null;
-    }
-
-    // ── 5. Gather all nodes from instance (flattened) ─────────────────────────
+    // ── 4. Flatten the instance tree (depth-first, same order as anatomy) ────
     const allInstNodes: any[] = [];
-    function collectAllNodes(nodes: any[]): void {
+    const collectAllNodes = (nodes: any[]): void => {
       if (!nodes) return;
       for (const node of nodes) {
         allInstNodes.push(node);
         if (node.children) collectAllNodes(node.children);
       }
-    }
+    };
     const instChildren = Array.from(safeGet(() => instance!.children) || []) as any[];
     collectAllNodes(instChildren);
 
-    // ── 6. Pre-compute badge Y positions (peripheral stacking) ───────────────
-    // Place badges on edges in a peripheral pattern (like Specs plugin)
-    const leftBadgeYs: number[] = [];
-    const rightBadgeYs: number[] = [];
-    const badgeSpacing = BADGE + 10;
-    const totalBadges = renderedAnatomy.length;
-    const badgesPerSide = Math.ceil(totalBadges / 2);
+    const instBox = safeGet(() => (instance as any).absoluteBoundingBox);
 
-    // Calculate centered vertical distribution for each side
-    const availHeight = diagramH - PADDING_V * 2;
-    const totalHeightNeeded = (badgesPerSide - 1) * badgeSpacing + BADGE;
-    const topOffset = PADDING_V + Math.max(0, (availHeight - totalHeightNeeded) / 2);
-
-    for (let i = 0; i < badgesPerSide; i++) {
-      leftBadgeYs.push(Math.round(topOffset + i * badgeSpacing));
-      rightBadgeYs.push(Math.round(topOffset + i * badgeSpacing));
-    }
-
-    // ── 7. Draw leaders and badges ───────────────────────────────────────────
-    let li = 0;
-    let ri = 0;
-    const LINE_WIDTH = 2;
+    // ── 5. Resolve each part to a node (first unused node with that name) ────
+    const usedNodes = new Set<any>();
+    type Marker = { num: number; cx: number; cy: number; side: 'L' | 'R'; badgeY: number };
+    const markers: Marker[] = [];
 
     renderedAnatomy.forEach((part, idx) => {
+      const partName = (part.name || part.partName || '').toLowerCase().trim();
+      let target =
+        allInstNodes.find((n: any) => !usedNodes.has(n) && n.name?.toLowerCase().trim() === partName) ||
+        allInstNodes.find((n: any) => n.name?.toLowerCase().trim() === partName);
+      if (!target && idx < allInstNodes.length) target = allInstNodes[idx];
+      if (target) usedNodes.add(target);
+
+      // Part centre in diagram coordinates. absoluteBoundingBox is relative to
+      // the page, so subtract the instance's box — `target.y` is only relative
+      // to its own parent and put nested parts in the wrong place.
+      let cx = instX + instW / 2;
+      let cy = instY + instH / 2;
+      const box = target && safeGet(() => target.absoluteBoundingBox);
+      if (box && instBox) {
+        cx = instX + (box.x - instBox.x) + box.width / 2;
+        cy = instY + (box.y - instBox.y) + box.height / 2;
+      }
+      // Lead out the nearer side so lines stay short and rarely cross.
+      const side: 'L' | 'R' = cx < instX + instW / 2 ? 'L' : 'R';
+      markers.push({ num: idx + 1 + (opts?.numberOffset || 0), cx, cy, side, badgeY: cy });
+    });
+
+    // ── 6. Space badges on each side so none overlap (sorted, pushed down) ───
+    const MIN_GAP = BADGE + 6;
+    (['L', 'R'] as const).forEach((side) => {
+      const group = markers.filter((m) => m.side === side).sort((a, b) => a.cy - b.cy);
+      let prev = PADDING_V - MIN_GAP;
+      group.forEach((m) => {
+        m.badgeY = Math.max(m.cy, prev + MIN_GAP);
+        prev = m.badgeY;
+      });
+      // If the stack ran off the bottom, shift it back up.
+      const overshoot = prev + BADGE / 2 - (diagramH - PADDING_V);
+      if (overshoot > 0) group.forEach((m) => { m.badgeY -= overshoot; });
+    });
+
+    // ── 7. Draw dot → leader → badge for each marker ─────────────────────────
+    const LINE_WIDTH = 1.5;
+    const stubX = (m: Marker) => (m.side === 'L' ? instX - STUB : instX + instW + STUB);
+
+    markers.forEach((m) => {
       try {
-        const partName = (part.name || part.partName || '').toLowerCase().trim();
-        // First try exact match in direct children, then search full tree
-        let target = instChildren.find((c: any) => c.name?.toLowerCase().trim() === partName);
-        if (!target) {
-          target = findNodeInTree(instChildren, partName);
+        const sx = stubX(m);
+        const badgeCenterY = m.badgeY;
+        const edgeX = m.side === 'L' ? instX : instX + instW;
+        const line = (x: number, y: number, w: number, h: number) => {
+          const r = figma.createRectangle();
+          r.name = 'Leader';
+          r.resize(Math.max(w, 0.01), Math.max(h, 0.01));
+          r.x = Math.round(x);
+          r.y = Math.round(y);
+          r.fills = [{ type: 'SOLID', color: DESIGN.colors.primary }];
+          diagram.appendChild(r);
+        };
+
+        // 1. horizontal run from the part out to the stub column
+        const x0 = Math.min(m.cx, sx);
+        line(x0, m.cy - LINE_WIDTH / 2, Math.abs(m.cx - sx), LINE_WIDTH);
+        // 2. vertical jog to the badge row
+        if (Math.abs(m.cy - badgeCenterY) > 2) {
+          line(sx - LINE_WIDTH / 2, Math.min(m.cy, badgeCenterY), LINE_WIDTH, Math.abs(m.cy - badgeCenterY));
         }
-        if (!target && idx < instChildren.length) {
-          target = instChildren[idx];
-        }
+        // 3. horizontal run into the badge
+        const badgeX = m.side === 'L' ? sx - BADGE : sx;
+        const bcx = badgeX + BADGE / 2;
+        line(Math.min(sx, bcx), badgeCenterY - LINE_WIDTH / 2, Math.abs(bcx - sx), LINE_WIDTH);
 
-        const goLeft = idx % 2 === 0;
-        const badgeY = goLeft ? leftBadgeYs[li++] : rightBadgeYs[ri++];
-        const badgeCY = badgeY + BADGE / 2;
-
-        // Component edge (left or right boundary) — where the dot sits
-        const edgeX = goLeft ? instX : instX + instW;
-
-        // Badge X: STUB away from component edge (not at diagram edge)
-        const badgeX = goLeft ? instX - STUB - BADGE : instX + instW + STUB;
-        const badgeCenterX = badgeX + BADGE / 2;
-
-        // Part vertical centre — more accurate calculation
-        let partCY = instY + instH / 2;
-        if (target) {
-          const targetTop = target.y ?? 0;
-          const targetHeight = target.height ?? instH;
-          partCY = instY + targetTop + targetHeight / 2;
-        }
-
-        // Endpoint dot at component edge (7px circle)
+        // Anchor dot sits on the part itself, ringed in white for contrast.
         const dot = figma.createEllipse();
-        dot.resize(7, 7);
-        dot.x = Math.round(edgeX - 3.5);
-        dot.y = Math.round(partCY - 3.5);
+        dot.name = 'Anchor';
+        dot.resize(8, 8);
+        dot.x = Math.round(m.cx - 4);
+        dot.y = Math.round(m.cy - 4);
         dot.fills = [{ type: 'SOLID', color: DESIGN.colors.primary }];
+        dot.strokes = [{ type: 'SOLID', color: DESIGN.colors.white }];
+        dot.strokeWeight = 1.5;
         diagram.appendChild(dot);
+        void edgeX;
 
-        // Draw L-shaped connector: horizontal then vertical
-        // Horizontal: from component edge to stub distance
-        const hLen = STUB;
-        const hLine = figma.createRectangle();
-        hLine.resize(hLen, LINE_WIDTH);
-        if (goLeft) {
-          hLine.x = Math.round(edgeX - hLen);
-        } else {
-          hLine.x = Math.round(edgeX);
-        }
-        hLine.y = Math.round(partCY - LINE_WIDTH / 2);
-        hLine.fills = [{ type: 'SOLID', color: DESIGN.colors.primary }];
-        diagram.appendChild(hLine);
-
-        // Vertical: from part center level to badge center level
-        if (Math.abs(partCY - badgeCY) > 2) {
-          const vLen = Math.round(Math.abs(partCY - badgeCY));
-          const vLine = figma.createRectangle();
-          vLine.resize(LINE_WIDTH, vLen);
-          const vX = goLeft ? edgeX - hLen : edgeX + hLen;
-          vLine.x = Math.round(vX - LINE_WIDTH / 2);
-          vLine.y = Math.round(Math.min(partCY, badgeCY));
-          vLine.fills = [{ type: 'SOLID', color: DESIGN.colors.primary }];
-          diagram.appendChild(vLine);
-        }
-
-        // Final horizontal: from the vertical connector to badge center
-        const finalHX = goLeft ? edgeX - hLen : edgeX + hLen;
-        const finalLen = Math.abs(badgeCenterX - finalHX);
-        if (finalLen > 1) {
-          const finalH = figma.createRectangle();
-          finalH.resize(finalLen, LINE_WIDTH);
-          finalH.x = Math.round(Math.min(finalHX, badgeCenterX));
-          finalH.y = Math.round(badgeCY - LINE_WIDTH / 2);
-          finalH.fills = [{ type: 'SOLID', color: DESIGN.colors.primary }];
-          diagram.appendChild(finalH);
-        }
-
-        // Badge circle
         const badge = figma.createFrame();
-        badge.name = `Callout ${idx + 1}`;
+        badge.name = `Callout ${m.num}`;
         badge.resize(BADGE, BADGE);
         badge.cornerRadius = BADGE / 2;
         badge.fills = [{ type: 'SOLID', color: DESIGN.colors.primary }];
-        badge.effects = [{
-          type: 'DROP_SHADOW',
-          color: { r: 0, g: 0, b: 0, a: 0.18 },
-          offset: { x: 0, y: 1 },
-          radius: 3,
-          spread: 0,
-          visible: true,
-          blendMode: 'NORMAL',
-        }];
         badge.x = Math.round(badgeX);
-        badge.y = Math.round(badgeY);
+        badge.y = Math.round(badgeCenterY - BADGE / 2);
         badge.layoutMode = 'VERTICAL';
         badge.primaryAxisAlignItems = 'CENTER';
         badge.counterAxisAlignItems = 'CENTER';
@@ -940,22 +1138,19 @@ function createAnatomyDiagram(
 
         const num = figma.createText();
         num.fontName = { family: DESIGN.typography.fontFamily, style: DESIGN.typography.weights.bold };
-        num.fontSize = 9;
-        num.characters = String(idx + 1);
+        num.fontSize = 11;
+        num.characters = String(m.num);
         num.fills = [{ type: 'SOLID', color: DESIGN.colors.white }];
         num.textAutoResize = 'WIDTH_AND_HEIGHT';
         badge.appendChild(num);
         diagram.appendChild(badge);
-
       } catch (_) { /* skip individual annotation on error */ }
     });
 
     if (overflowCount > 0) {
       const shown = renderedAnatomy.length;
       const total = anatomyToUse.length;
-      const msg = usedDepthFilter
-        ? `Diagram shows the ${shown} top-level part${shown === 1 ? '' : 's'} for clarity — all ${total} parts (including nested) are itemised, indented by hierarchy, in the list below`
-        : `Diagram annotates the first ${shown} parts — all ${total} are itemised in the list below`;
+      const msg = `Diagram marks the first ${shown} parts — all ${total} are listed below`;
       createText(parent, msg, {
         fontSize: DESIGN.typography.sizes.xs,
         fontWeight: DESIGN.typography.weights.regular,
@@ -964,6 +1159,194 @@ function createAnatomyDiagram(
     }
 
   } catch (_) { /* skip entire diagram on failure */ }
+}
+
+// ── Bindings: which props and tokens drive a part ─────────────────────────────
+
+function varName(id: any): string | null {
+  try {
+    if (!id) return null;
+    const v = figma.variables.getVariableById(id);
+    return v ? v.name : null;
+  } catch (_) { return null; }
+}
+
+function getPartBindings(node: any): Array<{ label: string; value: string }> {
+  const out: Array<{ label: string; value: string }> = [];
+  const clean = (k: string) => k.replace(/#\d+:?\d*$/g, '').replace(/_/g, ' ').trim();
+
+  // Component-property references (text / visibility / instance swap)
+  const refs = safeGet(() => node.componentPropertyReferences) as Record<string, string> | undefined;
+  if (refs) {
+    if (refs.characters) out.push({ label: 'text prop', value: clean(refs.characters) });
+    if (refs.visible) out.push({ label: 'visible prop', value: clean(refs.visible) });
+    if (refs.mainComponent) out.push({ label: 'swap prop', value: clean(refs.mainComponent) });
+  }
+
+  // Variable (token) bindings
+  const bv = safeGet(() => node.boundVariables) as any;
+  if (bv) {
+    const first = (x: any) => (Array.isArray(x) ? x[0] : x);
+    const pairs: Array<[string, any]> = [
+      ['fill token', first(bv.fills)],
+      ['stroke token', first(bv.strokes)],
+      ['gap token', bv.itemSpacing],
+      ['padding token', bv.paddingLeft || bv.paddingTop],
+      ['radius token', bv.topLeftRadius || bv.cornerRadius],
+      ['size token', bv.fontSize],
+    ];
+    pairs.forEach(([label, b]) => {
+      const n = varName(b && b.id);
+      if (n) out.push({ label, value: n });
+    });
+  }
+
+  // Shared styles
+  const textStyle = safeGet(() => node.textStyleId);
+  if (typeof textStyle === 'string' && textStyle) {
+    const st = safeGet(() => figma.getStyleById(textStyle));
+    if (st) out.push({ label: 'text style', value: st.name });
+  }
+  const fillStyle = safeGet(() => node.fillStyleId);
+  if (typeof fillStyle === 'string' && fillStyle) {
+    const st = safeGet(() => figma.getStyleById(fillStyle));
+    if (st) out.push({ label: 'fill style', value: st.name });
+  }
+  return out;
+}
+
+// ── Anatomy list (numbered rows) ──────────────────────────────────────────────
+
+function renderAnatomyList(
+  parent: FrameNode,
+  parts: any[],
+  startNum: number,
+  selectedNode: any
+): void {
+  const list = createFrame(parent, 'Anatomy List', {
+    autoLayout: true,
+    layoutMode: 'VERTICAL',
+    spacing: 0,
+    padding: { top: 4, right: DESIGN.spacing.lg, bottom: 4, left: DESIGN.spacing.lg },
+    background: DESIGN.colors.background,
+    cornerRadius: DESIGN.radius.md,
+  });
+  list.layoutSizingHorizontal = 'FILL';
+
+  const INDENT_STEP = 18;
+  parts.forEach((part: any, i: number) => {
+    const depth = Math.max(0, part.depth ?? 0);
+    const label = part.name || part.partName || '—';
+    const role = part.description || part.role || '';
+    const nodeType = String(part.nodeType || '').toLowerCase().replace(/_/g, ' ');
+
+    const row = createFrame(list, `Anatomy ${startNum + i}`, {
+      autoLayout: true,
+      layoutMode: 'HORIZONTAL',
+      spacing: DESIGN.spacing.md,
+      padding: { top: 12, right: 0, bottom: 12, left: depth * INDENT_STEP },
+    });
+    row.layoutSizingHorizontal = 'FILL';
+    row.counterAxisAlignItems = 'MIN';
+    row.strokes = [{ type: 'SOLID', color: DESIGN.colors.border }];
+    row.strokeTopWeight = 0;
+    row.strokeLeftWeight = 0;
+    row.strokeRightWeight = 0;
+    row.strokeBottomWeight = i === parts.length - 1 ? 0 : 1;
+
+    const chip = createFrame(row, 'Num', {
+      autoLayout: true,
+      layoutMode: 'VERTICAL',
+      background: DESIGN.colors.primary,
+      cornerRadius: 11,
+    });
+    chip.resize(22, 22);
+    chip.primaryAxisSizingMode = 'FIXED';
+    chip.counterAxisSizingMode = 'FIXED';
+    chip.primaryAxisAlignItems = 'CENTER';
+    chip.counterAxisAlignItems = 'CENTER';
+    createText(chip, String(startNum + i), {
+      fontSize: 11,
+      fontWeight: DESIGN.typography.weights.bold,
+      color: DESIGN.colors.white,
+    }).textAutoResize = 'WIDTH_AND_HEIGHT';
+
+    const content = createFrame(row, 'Content', { autoLayout: true, layoutMode: 'VERTICAL', spacing: 4 });
+    content.layoutSizingHorizontal = 'FILL';
+
+    const nameRow = createFrame(content, 'Name Row', { autoLayout: true, layoutMode: 'HORIZONTAL', spacing: DESIGN.spacing.sm });
+    nameRow.counterAxisAlignItems = 'CENTER';
+    nameRow.layoutSizingHorizontal = 'FILL';
+    createText(nameRow, label, {
+      fontSize: DESIGN.typography.sizes.base,
+      fontWeight: depth === 0 ? DESIGN.typography.weights.semibold : DESIGN.typography.weights.medium,
+      color: DESIGN.colors.text,
+      lineHeight: DESIGN.typography.lineHeights.base,
+    }).textAutoResize = 'WIDTH_AND_HEIGHT';
+    if (nodeType) {
+      createText(nameRow, nodeType, {
+        fontSize: DESIGN.typography.sizes.sm,
+        fontWeight: DESIGN.typography.weights.regular,
+        color: DESIGN.colors.textTertiary,
+      }).textAutoResize = 'WIDTH_AND_HEIGHT';
+    }
+
+    if (role) {
+      const roleT = createText(content, role, {
+        fontSize: DESIGN.typography.sizes.sm,
+        fontWeight: DESIGN.typography.weights.regular,
+        color: DESIGN.colors.textSecondary,
+        lineHeight: DESIGN.typography.lineHeights.sm,
+      });
+      roleT.textAutoResize = 'HEIGHT';
+      roleT.layoutSizingHorizontal = 'FILL';
+    }
+
+    if (selectedNode) renderPartSpecs(content, part.nodeId, label, selectedNode);
+  });
+}
+
+// ── Layers that only appear in some variants ──────────────────────────────────
+
+interface RevealedGroup { variant: any; title: string; parts: any[] }
+
+function findRevealedParts(selectedNode: any, knownNames: Set<string>): RevealedGroup[] {
+  if (selectedNode?.type !== 'COMPONENT_SET') return [];
+  const variants = (Array.from(safeGet(() => selectedNode.children) || []) as any[])
+    .filter((v) => v && v.type === 'COMPONENT')
+    .slice(0, 60);
+  const def = safeGet(() => selectedNode.defaultVariant);
+  const claimed = new Set<string>(knownNames);
+  const groups: RevealedGroup[] = [];
+
+  // Names present anywhere in the default variant count as already shown.
+  const collect = (nodes: any[], out: any[], depth: number) => {
+    for (const n of nodes || []) {
+      if (n.visible === false) continue;
+      out.push({ name: n.name, nodeType: n.type, nodeId: n.id, depth, description: '' });
+      if (n.children) collect(n.children, out, depth + 1);
+    }
+  };
+  const walkNames = (nodes: any[]) => {
+    for (const n of nodes || []) { claimed.add(String(n.name).toLowerCase().trim()); if (n.children) walkNames(n.children); }
+  };
+  if (def) walkNames(Array.from(safeGet(() => def.children) || []) as any[]);
+
+  for (const v of variants) {
+    if (v === def) continue;
+    const found: any[] = [];
+    collect(Array.from(safeGet(() => v.children) || []) as any[], found, 0);
+    const fresh = found.filter((p) => !claimed.has(String(p.name).toLowerCase().trim()));
+    if (fresh.length === 0) continue;
+    fresh.forEach((p) => claimed.add(String(p.name).toLowerCase().trim()));
+    // Re-base depth so the first revealed layer reads as top level.
+    const minDepth = Math.min(...fresh.map((p) => p.depth));
+    fresh.forEach((p) => { p.depth -= minDepth; });
+    const title = String(v.name || '').split(',').map((x: string) => x.trim().replace('=', ' = ')).join(' · ');
+    groups.push({ variant: v, title, parts: fresh });
+    if (groups.length >= 3) break;
+  }
+  return groups;
 }
 
 // ── Per-anatomy-part spec chips ───────────────────────────────────────────────
@@ -991,45 +1374,37 @@ function renderPartSpecs(
     if (!actualNode) return;
 
     const { autoLayout, appearance, typography } = extractNodeSpecs(actualNode);
-    const filteredAutoLayout = autoLayout.filter(spec =>
-      !spec.label.includes('PRIMARY') && !spec.label.includes('COUNTER')
-    );
-    const allSpecs = [...typography, ...filteredAutoLayout, ...appearance];
-    if (allSpecs.length === 0) return;
+    const pick = (list: Array<{ label: string; value: string }>, label: string) =>
+      list.find((x) => x.label === label)?.value;
 
-    const chipsRow = createFrame(parent, 'Part Specs', {
-      autoLayout: true,
-      layoutMode: 'HORIZONTAL',
-      spacing: 8,
-      padding: DESIGN.spacing.sm,
-      cornerRadius: DESIGN.radius.sm,
-    });
-    chipsRow.layoutSizingHorizontal = 'FILL';
-    chipsRow.counterAxisAlignItems = 'CENTER';
-    chipsRow.layoutWrap = 'WRAP';
-    chipsRow.itemReverseZIndex = false;
-    (chipsRow as any).counterAxisSpacing = 8;
+    // Curated, de-noised summary. Leaves out defaults and alignment noise
+    // (axis alignment, clip, hug/fill sizing pairs) and merges W/H into Size.
+    const out: Array<{ label: string; value: string }> = [];
+    const font = pick(typography, 'Font');
+    const size = pick(typography, 'Size');
+    const lh = pick(typography, 'Line height');
+    if (font) out.push({ label: 'Font', value: font.replace(/\s{2,}/g, ' ') });
+    if (size) out.push({ label: 'Size', value: lh ? `${size} / ${lh}` : size });
 
-    allSpecs.slice(0, 8).forEach(({ label, value }) => {
-      const chip = createFrame(chipsRow, 'Spec Chip', {
-        autoLayout: true,
-        layoutMode: 'HORIZONTAL',
-        spacing: 3,
-        padding: { top: 2, right: 6, bottom: 2, left: 6 },
-        background: { r: 0.93, g: 0.95, b: 0.99 },
-        cornerRadius: DESIGN.radius.sm,
-      });
-      createText(chip, label, {
-        fontSize: DESIGN.typography.sizes.xs,
-        fontWeight: DESIGN.typography.weights.medium,
-        color: DESIGN.colors.textTertiary,
-      });
-      createText(chip, value, {
-        fontSize: DESIGN.typography.sizes.xs,
-        fontWeight: DESIGN.typography.weights.regular,
-        color: DESIGN.colors.text,
-      });
-    });
+    const dir = pick(autoLayout, 'Direction');
+    if (dir) out.push({ label: 'Layout', value: dir });
+    const w = pick(autoLayout, 'Width');
+    const h = pick(autoLayout, 'Height');
+    if (w || h) out.push({ label: 'Size', value: `${w ?? '–'} × ${h ?? '–'}` });
+    const gap = pick(autoLayout, 'Gap');
+    if (gap && gap !== '0px') out.push({ label: 'Gap', value: gap });
+    const pad = pick(autoLayout, 'Padding');
+    if (pad && pad !== '0px') out.push({ label: 'Padding', value: pad });
+
+    const fill = pick(appearance, 'Fill');
+    const stroke = pick(appearance, 'Stroke');
+    const radius = pick(appearance, 'Corner radius');
+    if (fill) out.push({ label: 'Fill', value: fill });
+    if (stroke) out.push({ label: 'Stroke', value: stroke });
+    if (radius) out.push({ label: 'Radius', value: radius });
+
+    createSpecLine(parent, out.slice(0, 6));
+    createSpecLine(parent, getPartBindings(actualNode).slice(0, 5));
   } catch (_) { /* skip on any error */ }
 }
 
@@ -1128,6 +1503,34 @@ function focusViewportOnDoc(page: PageNode, docContainer: FrameNode): void {
 
 // ── Foundations section ──────────────────────────────────────────────────────
 
+// A checked option must never vanish silently: when a section has nothing to
+// show, say why in a quiet note instead of omitting it.
+async function renderEmptySection(
+  docContainer: FrameNode,
+  title: string,
+  subtitle: string,
+  sectionWidth: number,
+  reason: string
+): Promise<void> {
+  const section = await createDocSection(docContainer, title, sectionWidth, subtitle);
+  const box = createFrame(section, 'Empty Note', {
+    autoLayout: true,
+    layoutMode: 'VERTICAL',
+    padding: DESIGN.spacing.lg,
+    background: DESIGN.colors.background,
+    cornerRadius: DESIGN.radius.md,
+  });
+  box.layoutSizingHorizontal = 'FILL';
+  const t = createText(box, reason, {
+    fontSize: DESIGN.typography.sizes.base,
+    fontWeight: DESIGN.typography.weights.regular,
+    color: DESIGN.colors.textSecondary,
+    lineHeight: DESIGN.typography.lineHeights.base,
+  });
+  t.textAutoResize = 'HEIGHT';
+  t.layoutSizingHorizontal = 'FILL';
+}
+
 async function renderFoundationsSection(docContainer: FrameNode, foundations: any, sectionWidth: number): Promise<void> {
   const colors = Array.isArray(foundations?.colors) ? foundations.colors : [];
   const typography = Array.isArray(foundations?.typography) ? foundations.typography : [];
@@ -1136,9 +1539,16 @@ async function renderFoundationsSection(docContainer: FrameNode, foundations: an
     ...(Array.isArray(foundations?.borderRadius) ? foundations.borderRadius : []),
   ];
 
-  if (colors.length === 0 && typography.length === 0 && spacingTokens.length === 0) return;
+  const FOUNDATIONS_SUB = 'Colors, type and spacing tokens used by the selection.';
+  if (colors.length === 0 && typography.length === 0 && spacingTokens.length === 0) {
+    await renderEmptySection(
+      docContainer, 'Foundations', FOUNDATIONS_SUB, sectionWidth,
+      'No color, text or spacing styles or variables were found in this file. If your tokens live in a published library, they are not readable from here — define local styles or variables to see them listed.'
+    );
+    return;
+  }
 
-  const section = await createDocSection(docContainer, 'Foundations', sectionWidth);
+  const section = await createDocSection(docContainer, 'Foundations', sectionWidth, FOUNDATIONS_SUB);
 
   if (colors.length > 0) {
     createText(section, 'Colors', {
@@ -1457,9 +1867,16 @@ async function renderModesSection(docContainer: FrameNode, specSource: any, sect
   try {
     const collections = (figma.variables.getLocalVariableCollections() as any[]) || [];
     const collection = collections.find((c) => Array.isArray(c.modes) && c.modes.length > 1);
-    if (!collection || !specSource) return;
+    const MODES_SUB = 'The same component rendered in each variable mode.';
+    if (!collection || !specSource) {
+      await renderEmptySection(
+        docContainer, 'Modes', MODES_SUB, sectionWidth,
+        'No variable collection with more than one mode (such as Light / Dark) was found in this file, so there is nothing to compare.'
+      );
+      return;
+    }
 
-    const section = await createDocSection(docContainer, 'Modes', sectionWidth);
+    const section = await createDocSection(docContainer, 'Modes', sectionWidth, MODES_SUB);
     const row = createFrame(section, 'Modes Row', {
       autoLayout: true,
       layoutMode: 'HORIZONTAL',
@@ -1511,6 +1928,9 @@ export async function renderFigmaPage(
     includeFoundations?: boolean;
     includeModes?: boolean;
     themeFromDesignSystem?: boolean;
+    includeHealth?: boolean;
+    includeResize?: boolean;
+    includeRedlines?: boolean;
   }
 ): Promise<string> {
   const currentPage = figma.currentPage;
@@ -1520,7 +1940,7 @@ export async function renderFigmaPage(
   // when the option is on, a primary/accent color derived from the file's own
   // color tokens (foundations). Set on every run so state never leaks between
   // generations.
-  applyDocTheme(foundations, selectedNode, renderOptions?.themeFromDesignSystem === true);
+  const themeMatched = applyDocTheme(foundations, selectedNode, renderOptions?.themeFromDesignSystem === true);
 
   await loadFont(DESIGN.typography.fontFamily, DESIGN.typography.weights.regular);
   await loadFont(DESIGN.typography.fontFamily, DESIGN.typography.weights.medium);
@@ -1538,9 +1958,10 @@ export async function renderFigmaPage(
     width: DOC_WIDTH,
     autoLayout: true,
     layoutMode: 'VERTICAL',
-    spacing: DESIGN.spacing.xl,
+    spacing: DESIGN.spacing.xxl,
     padding: DOC_PADDING,
     background: DESIGN.colors.white,
+    cornerRadius: DESIGN.radius.lg,
   });
   docContainer.x = position.x;
   docContainer.y = position.y;
@@ -1557,10 +1978,34 @@ export async function renderFigmaPage(
   } else if (selectedNode?.type === 'COMPONENT') {
     headerMeta.kicker = 'Component';
   }
+  if (renderOptions?.themeFromDesignSystem === true) {
+    headerMeta.tags.push(themeMatched ? 'Accent from design system' : 'Default accent (no brand color found)');
+  }
   const anatCount = components?.[0]?.anatomy?.length || 0;
   if (anatCount) headerMeta.tags.push(`${anatCount} anatomy part${anatCount === 1 ? '' : 's'}`);
 
   await createDocHeader(docContainer, componentName, firstDesc, sectionWidth, headerMeta);
+
+  // ── Changes since the last spec ───────────────────────────────────────────
+  if (isSingleComponent && selectedNode) {
+    try {
+      const specNode: any = selectedNode.type === 'COMPONENT_SET'
+        ? (safeGet(() => selectedNode.defaultVariant) || selectedNode)
+        : selectedNode;
+      const defsNode: any = selectedNode.type === 'COMPONENT_SET' ? selectedNode : specNode;
+      const flat = (n: any): Record<string, string> => {
+        const sp = extractNodeSpecs(n);
+        const o: Record<string, string> = {};
+        [...sp.autoLayout, ...sp.appearance, ...sp.typography].forEach(({ label, value }) => {
+          if (!['Primary axis align', 'Counter axis align', 'Clip content', 'Wrap'].includes(label)) o[label] = formatSpecValue(value);
+        });
+        return o;
+      };
+      const snap = buildSnapshot(selectedNode, specNode, extractAllComponentProperties(defsNode), flat);
+      await renderChangesSection(docContainer, loadSnapshot(selectedNode), snap, sectionWidth);
+      saveSnapshot(selectedNode, snap);
+    } catch (_) { /* change tracking is best-effort */ }
+  }
 
   // ── Foundations ───────────────────────────────────────────────────────────
   if (renderOptions?.includeFoundations !== false && foundations) {
@@ -1610,119 +2055,38 @@ export async function renderFigmaPage(
     }
 
     if (anatomy.length > 0) {
-      const anatomySection = await createDocSection(docContainer, 'Anatomy', sectionWidth);
+      const anatomySection = await createDocSection(docContainer, 'Anatomy', sectionWidth, 'The named parts of this component. Numbers match the diagram.');
 
       if (selectedNode) {
         createAnatomyDiagram(anatomySection, selectedNode, anatomy, sectionWidth);
       }
 
-      const anatomyList = createFrame(anatomySection, 'Anatomy List', {
-        autoLayout: true,
-        layoutMode: 'VERTICAL',
-        spacing: DESIGN.spacing.xs,
-      });
-      anatomyList.layoutSizingHorizontal = 'FILL';
+      renderAnatomyList(anatomySection, anatomy, 1, selectedNode);
 
-      // Indent each row by its nesting depth and number only the top-level
-      // (depth-0) parts, so the list mirrors the component tree and its numbers
-      // line up with the diagram's top-level callouts.
-      const INDENT_STEP = 16;
-      let topLevelNum = 0;
-      anatomy.forEach((part: any, i: number) => {
-        const depth = Math.max(0, part.depth ?? 0);
-        const label = part.name || part.partName || '—';
-        const role = part.description || part.role || '';
-        const nodeType = (part.nodeType || '').toUpperCase();
-
-        const card = createFrame(anatomyList, `Anatomy ${i + 1}`, {
-          autoLayout: true,
-          layoutMode: 'HORIZONTAL',
-          spacing: DESIGN.spacing.md,
-          padding: { top: DESIGN.spacing.sm, right: DESIGN.spacing.md, bottom: DESIGN.spacing.sm, left: DESIGN.spacing.md + depth * INDENT_STEP },
-          background: DESIGN.colors.white,
-          cornerRadius: DESIGN.radius.sm,
-          borderColor: DESIGN.colors.border,
-          borderWidth: 1,
-        });
-        card.layoutSizingHorizontal = 'FILL';
-        card.counterAxisAlignItems = 'MIN';
-
-        const numBadge = createFrame(card, 'Num', {
-          autoLayout: true,
-          layoutMode: 'VERTICAL',
-          padding: { top: 2, right: 0, bottom: 0, left: 0 },
-        });
-        if (depth === 0) topLevelNum += 1;
-        createText(numBadge, depth === 0 ? String(topLevelNum).padStart(2, '0') : '', {
-          fontSize: DESIGN.typography.sizes.xs,
-          fontWeight: DESIGN.typography.weights.bold,
-          color: DESIGN.colors.primary,
-          width: 20,
-        });
-
-        const content = createFrame(card, 'Content', {
-          autoLayout: true,
-          layoutMode: 'VERTICAL',
-          spacing: 4,
-        });
-        content.layoutSizingHorizontal = 'FILL';
-
-        const nameRow = createFrame(content, 'Name Row', {
-          autoLayout: true,
-          layoutMode: 'HORIZONTAL',
-          spacing: DESIGN.spacing.xs,
-        });
-        nameRow.layoutSizingHorizontal = 'FILL';
-        nameRow.counterAxisAlignItems = 'CENTER';
-
-        createText(nameRow, label, {
-          fontSize: DESIGN.typography.sizes.sm,
-          fontWeight: DESIGN.typography.weights.semibold,
-          color: DESIGN.colors.text,
-        });
-
-        if (nodeType) {
-          const typeTag = createFrame(nameRow, 'Type Tag', {
-            autoLayout: true,
-            layoutMode: 'HORIZONTAL',
-            spacing: 0,
-            padding: { top: 2, right: 6, bottom: 2, left: 6 },
-            background: { r: 0.93, g: 0.95, b: 0.99 },
-              cornerRadius: DESIGN.radius.sm,
-          });
-          createText(typeTag, nodeType, {
-            fontSize: 9,
-            fontWeight: DESIGN.typography.weights.medium,
-            color: DESIGN.colors.primary,
-          });
-        }
-
-        if (role) {
-          const roleFrame = createFrame(content, 'Role', {
-            autoLayout: true,
-            layoutMode: 'VERTICAL',
-            spacing: 0,
-          });
-          roleFrame.layoutSizingHorizontal = 'FILL';
-          roleFrame.layoutSizingVertical = 'HUG';
-          const roleT = createText(roleFrame, role, {
-            fontSize: DESIGN.typography.sizes.xs,
+      // Layers that only exist in some variants (e.g. an error message) get
+      // their own exhibit, numbered on from the main list.
+      try {
+        const known = new Set<string>(anatomy.map((p: any) => String(p.name || p.partName || '').toLowerCase().trim()));
+        const revealed = findRevealedParts(selectedNode, known);
+        let next = anatomy.length + 1;
+        for (const g of revealed) {
+          const head = createFrame(anatomySection, 'Revealed Head', { autoLayout: true, layoutMode: 'VERTICAL', spacing: 2 });
+          head.layoutSizingHorizontal = 'FILL';
+          createText(head, `Appears in ${g.title}`, {
+            fontSize: DESIGN.typography.sizes.lg,
+            fontWeight: DESIGN.typography.weights.semibold,
+            color: DESIGN.colors.text,
+          }).textAutoResize = 'WIDTH_AND_HEIGHT';
+          createText(head, 'Only the layers this variant adds are marked.', {
+            fontSize: DESIGN.typography.sizes.sm,
             fontWeight: DESIGN.typography.weights.regular,
             color: DESIGN.colors.textSecondary,
-          });
-          // HEIGHT (not NONE) lets the box grow to fit wrapped lines instead
-          // of overlapping the next element once the fixed-width FILL
-          // constraint forces the description onto multiple lines.
-          roleT.textAutoResize = 'HEIGHT';
-          roleT.layoutSizingHorizontal = 'FILL';
-          roleT.layoutSizingVertical = 'HUG';
+          }).textAutoResize = 'WIDTH_AND_HEIGHT';
+          createAnatomyDiagram(anatomySection, selectedNode, g.parts, sectionWidth, { variant: g.variant, numberOffset: next - 1 });
+          renderAnatomyList(anatomySection, g.parts, next, selectedNode);
+          next += g.parts.length;
         }
-
-        if (selectedNode) {
-          renderPartSpecs(content, part.nodeId, label, selectedNode);
-        }
-      });
-
+      } catch (_) { /* extra exhibits are best-effort */ }
     }
   }
 
@@ -1731,36 +2095,11 @@ export async function renderFigmaPage(
   const variantCombinations: string[] = components[0]?.variantCombinations || [];
 
   if (includeProps && specSource) {
-    const allProps = extractAllComponentProperties(specSource);
-    if (allProps.length > 0) {
-      const propsSection = await createDocSection(docContainer, 'Properties', sectionWidth);
-
-      // Boolean/Variant properties get a real rendered side-by-side
-      // comparison (one instance per value); everything else — plus any
-      // property that fails to render visually — falls back to the plain
-      // label/value list below.
-      const MAX_PROP_DIFF_ROWS = 6;
-      const remainingProps: CompPropDef[] = [];
-      let diffedCount = 0;
-
-      for (const prop of allProps) {
-        const canDiff = diffedCount < MAX_PROP_DIFF_ROWS && (prop.values?.length || 0) >= 2;
-        const didRender = canDiff && renderPropertyDiffRow(propsSection, specSource, prop);
-        if (didRender) {
-          diffedCount++;
-        } else {
-          remainingProps.push(prop);
-        }
-      }
-
-      if (remainingProps.length > 0) {
-        const propCards = remainingProps.map((p) => ({
-          label: p.label || '—',
-          value: p.value || '—',
-        }));
-        await createPropertyCards(propsSection, propCards);
-      }
-    }
+    // Definitions live on the component set (a variant child can't report them).
+    const defsSource = selectedNode?.type === 'COMPONENT_SET' ? selectedNode : specSource;
+    try {
+      await renderPropsSection(docContainer, defsSource, specSource, sectionWidth);
+    } catch (_) { /* properties are best-effort */ }
   }
 
   // ── 2b. Modes (variable-mode side-by-side previews) ─────────────────────────
@@ -1770,7 +2109,7 @@ export async function renderFigmaPage(
 
   // ── 3. Variants Table with previews ─────────────────────────────────────────
   if (variantCombinations.length > 0 && selectedNode) {
-    const variantsSection = await createDocSection(docContainer, 'Variants', sectionWidth);
+    const variantsSection = await createDocSection(docContainer, 'Variants', sectionWidth, 'Every combination of the variant properties.');
 
     // Render as a proper row/column matrix (grouped by property, not one
     // flat list) — falls back to a plain text list below if it can't build
@@ -1843,7 +2182,7 @@ export async function renderFigmaPage(
     // Filter out Direction since it's already in Properties
     const filteredSpecs = alSpecs.filter((spec: any) => !spec.label.includes('DIRECTION'));
     if (filteredSpecs.length > 0) {
-      const alSection = await createDocSection(docContainer, 'Auto Layout', sectionWidth);
+      const alSection = await createDocSection(docContainer, 'Auto Layout', sectionWidth, 'How the component arranges and spaces its content.');
       await createPropertyCards(alSection, filteredSpecs.map(s => ({ label: s.label, value: s.value, icon: specIconForLabel(s.label) })), true);
     }
   }
@@ -1852,9 +2191,29 @@ export async function renderFigmaPage(
   if (specSource) {
     const { appearance: appSpecs } = extractNodeSpecs(specSource);
     if (appSpecs.length > 0) {
-      const appSection = await createDocSection(docContainer, 'Appearance', sectionWidth);
+      const appSection = await createDocSection(docContainer, 'Appearance', sectionWidth, 'Fill, stroke, radius and opacity of the base component.');
       await createPropertyCards(appSection, appSpecs.map(s => ({ label: s.label, value: s.value, icon: specIconForLabel(s.label) })), true);
     }
+  }
+
+  // ── Insights: token coverage, resizing, redlines ──────────────────────────
+  if (specSource && isSingleComponent) {
+    if (renderOptions?.includeHealth !== false) {
+      try { await renderHealthSection(docContainer, specSource, foundations, sectionWidth); } catch (_) { /* optional */ }
+    }
+    if (renderOptions?.includeResize === true) {
+      try { await renderResizeSection(docContainer, specSource, sectionWidth); } catch (_) { /* optional */ }
+    }
+    if (renderOptions?.includeRedlines === true) {
+      try { await renderRedlineSection(docContainer, specSource, sectionWidth); } catch (_) { /* optional */ }
+    }
+  }
+
+  // Contrast is audited once: a one-line summary goes in Accessibility, the
+  // full table closes the document.
+  let contrastAudit: ReturnType<typeof auditContrastSet> = null;
+  if (includeAccessibility && specSource && isSingleComponent) {
+    try { contrastAudit = auditContrastSet(selectedNode, specSource); } catch (_) { contrastAudit = null; }
   }
 
   // ── Per-component sections ────────────────────────────────────────────────
@@ -2339,7 +2698,8 @@ export async function renderFigmaPage(
     } else if (aria.length > 0) {
       a11yProps.push({ label: 'ARIA attributes', value: aria.slice(0, 10).join('\n') });
     }
-    if (contrast) a11yProps.push({ label: 'Color contrast', value: String(contrast) });
+    if (contrastAudit) a11yProps.push({ label: 'Text contrast', value: contrastAudit.summary });
+    else if (contrast) a11yProps.push({ label: 'Color contrast', value: String(contrast) });
 
     // ── Additional engineer-facing guidance ─────────────────────────────────
     // All rows below are derived from the same real signals used above (the
@@ -2396,9 +2756,13 @@ export async function renderFigmaPage(
     }
 
     if (includeAccessibility && a11yProps.length > 0) {
-      const a11ySection = await createDocSection(contentParent, 'Accessibility', sectionWidth);
+      const a11ySection = await createDocSection(contentParent, 'Accessibility', sectionWidth, 'Inferred role, keyboard and screen reader guidance. Review before shipping.');
       await createPropertyGrid(a11ySection, a11yProps, sectionWidth);
     }
+  }
+
+  if (contrastAudit) {
+    try { await renderContrastSection(docContainer, contrastAudit, sectionWidth); } catch (_) { /* optional */ }
   }
 
   placeDocClearOfOverlaps(currentPage, docContainer, selectedNode);

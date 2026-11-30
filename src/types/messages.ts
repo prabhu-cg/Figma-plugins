@@ -17,6 +17,9 @@ export interface GenerationOptions {
   includeAccessibility?: boolean;
   includeFoundations?: boolean;
   includeModes?: boolean;
+  includeHealth?: boolean;
+  includeResize?: boolean;
+  includeRedlines?: boolean;
   exportDataJson?: boolean;
   // Theme the spec's accent colors from the file's own color tokens instead of
   // the built-in brand palette.
