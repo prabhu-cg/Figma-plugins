@@ -1,7 +1,6 @@
 (function() {
   "use strict";
   const STORAGE_SCHEMA_VERSION = 2;
-  const STORAGE_CHUNK_SIZE_CLIENT = 8e5;
   const STORAGE_CHUNK_SIZE_PLUGIN_DATA = 4e4;
   const SCAN_BATCH_SIZE = 25;
   const DEFAULT_SETTINGS = {
@@ -289,6 +288,14 @@
     return unreadableSnapshots.has(baselineId);
   }
   const EMPTY_SNAPSHOT = { components: [], tokens: [], collections: [] };
+  const preserved = {
+    snapshots: /* @__PURE__ */ new Map(),
+    changeSets: /* @__PURE__ */ new Map()
+  };
+  let unsharedRecords = false;
+  function hasUnsharedRecords() {
+    return unsharedRecords;
+  }
   const records = /* @__PURE__ */ new WeakMap();
   function recordsFor(store) {
     let map = records.get(store);
@@ -331,7 +338,13 @@
     const manifest = await readChunked(pluginDataAdapter, MANIFEST_PREFIX);
     if (!isManifest(manifest)) {
       const legacy = await readChunked(pluginDataAdapter, LEGACY_HEAVY_PREFIX);
-      return isLegacyHeavy(legacy) ? legacy : { snapshots: {}, changeSets: [] };
+      const data = isLegacyHeavy(legacy) ? legacy : { snapshots: {}, changeSets: [] };
+      return {
+        ...data,
+        snapshotIds: Object.keys(data.snapshots),
+        changeSetIds: data.changeSets.map((cs) => cs.id),
+        isLegacy: true
+      };
     }
     const snapshots = {};
     unreadableSnapshots.clear();
@@ -366,14 +379,63 @@
       }
     }
     const instanceIndex = manifest.instanceIndex ? await readChunked(pluginDataAdapter, INSTANCES_PREFIX) : void 0;
-    return { snapshots, changeSets, instanceIndex };
+    return {
+      snapshots,
+      changeSets,
+      instanceIndex,
+      snapshotIds: manifest.snapshots,
+      changeSetIds: manifest.changeSets,
+      isLegacy: false
+    };
+  }
+  function mergeRecords(inFile, local, snapshotIds) {
+    const known = new Set(inFile?.baselines.map((b) => b.id));
+    const stored = new Set(snapshotIds);
+    const found = local?.baselines.filter((b) => stored.has(b.id) && !known.has(b.id)) ?? [];
+    if (!local || found.length === 0) return { meta: inFile, recovered: false };
+    const foundIds = new Set(found.map((b) => b.id));
+    const entityIds = new Set(inFile?.trackedEntities?.map((e) => e.id));
+    return {
+      recovered: true,
+      meta: {
+        schemaVersion: inFile?.schemaVersion ?? local.schemaVersion,
+        currentBaselineId: inFile?.currentBaselineId ?? local.currentBaselineId,
+        baselines: [...found, ...inFile?.baselines ?? []],
+        releases: [...local.releases.filter((r) => foundIds.has(r.baselineId)), ...inFile?.releases ?? []],
+        trackedEntities: [
+          ...inFile?.trackedEntities ?? [],
+          ...(local.trackedEntities ?? []).filter((e) => !entityIds.has(e.id))
+        ],
+        settings: inFile?.settings ?? local.settings
+      }
+    };
   }
   async function loadProject() {
-    const metaRaw = await readChunked(clientStorageAdapter, META_PREFIX);
-    if (!isStoredMeta(metaRaw)) {
-      return createEmptyProject(STORAGE_SCHEMA_VERSION);
-    }
     const heavy = await loadParts();
+    const inFile = await readChunked(pluginDataAdapter, META_PREFIX);
+    const local = await readChunked(clientStorageAdapter, META_PREFIX);
+    const { meta: metaRaw, recovered } = mergeRecords(
+      isStoredMeta(inFile) ? inFile : void 0,
+      isStoredMeta(local) ? local : void 0,
+      heavy.snapshotIds
+    );
+    unsharedRecords = recovered;
+    const baselineIds = new Set(metaRaw?.baselines.map((b) => b.id));
+    const changeSets = heavy.changeSets.filter((cs) => baselineIds.has(cs.baselineId));
+    const used = new Set(changeSets.map((cs) => cs.id));
+    preserved.snapshots.clear();
+    preserved.changeSets.clear();
+    for (const id of heavy.snapshotIds) {
+      if (!baselineIds.has(id)) preserved.snapshots.set(id, heavy.isLegacy ? heavy.snapshots[id] : void 0);
+    }
+    for (const id of heavy.changeSetIds) {
+      if (used.has(id)) continue;
+      const changeSet = heavy.changeSets.find((cs) => cs.id === id);
+      if (changeSet ? !baselineIds.has(changeSet.baselineId) : baselineIds.size === 0) {
+        preserved.changeSets.set(id, heavy.isLegacy ? changeSet : void 0);
+      }
+    }
+    if (!metaRaw) return createEmptyProject(STORAGE_SCHEMA_VERSION);
     const baselines = metaRaw.baselines.map((b) => ({
       ...b,
       snapshot: heavy.snapshots[b.id] ?? EMPTY_SNAPSHOT
@@ -383,7 +445,7 @@
       currentBaselineId: metaRaw.currentBaselineId,
       baselines,
       releases: metaRaw.releases ?? [],
-      changeSets: heavy.changeSets,
+      changeSets,
       trackedEntities: metaRaw.trackedEntities ?? [],
       instanceIndex: heavy.instanceIndex,
       settings: { ...DEFAULT_SETTINGS, ...metaRaw.settings }
@@ -434,6 +496,12 @@
         stats
       );
     }
+    for (const [id, source] of preserved.snapshots) {
+      if (source) await savePart(pluginDataAdapter, snapshotPrefix(id), STORAGE_CHUNK_SIZE_PLUGIN_DATA, { source }, stats);
+    }
+    for (const [id, source] of preserved.changeSets) {
+      if (source) await savePart(pluginDataAdapter, changeSetPrefix(id), STORAGE_CHUNK_SIZE_PLUGIN_DATA, { source }, stats);
+    }
     const hadInstances = recordsFor(pluginDataAdapter).has(INSTANCES_PREFIX);
     if (project.instanceIndex) {
       const instanceIndex = project.instanceIndex;
@@ -441,8 +509,8 @@
     }
     const manifest = {
       layout: 2,
-      snapshots: project.baselines.map((b) => b.id),
-      changeSets: project.changeSets.map((cs) => cs.id),
+      snapshots: [...project.baselines.map((b) => b.id), ...preserved.snapshots.keys()],
+      changeSets: [...project.changeSets.map((cs) => cs.id), ...preserved.changeSets.keys()],
       instanceIndex: project.instanceIndex !== void 0
     };
     const manifestChanged = await savePart(
@@ -452,6 +520,16 @@
       { serialize: () => JSON.stringify(manifest) },
       stats
     );
+    const meta = {
+      schemaVersion: project.schemaVersion,
+      currentBaselineId: project.currentBaselineId,
+      baselines: project.baselines.map(({ snapshot: _snapshot, ...rest }) => rest),
+      releases: project.releases,
+      trackedEntities: project.trackedEntities,
+      settings: project.settings
+    };
+    await savePart(pluginDataAdapter, META_PREFIX, STORAGE_CHUNK_SIZE_PLUGIN_DATA, { serialize: () => JSON.stringify(meta) }, stats);
+    unsharedRecords = false;
     if (manifestChanged) {
       try {
         await removeUnlistedParts(manifest, hadInstances);
@@ -461,15 +539,6 @@
       } catch {
       }
     }
-    const meta = {
-      schemaVersion: project.schemaVersion,
-      currentBaselineId: project.currentBaselineId,
-      baselines: project.baselines.map(({ snapshot: _snapshot, ...rest }) => rest),
-      releases: project.releases,
-      trackedEntities: project.trackedEntities,
-      settings: project.settings
-    };
-    await savePart(clientStorageAdapter, META_PREFIX, STORAGE_CHUNK_SIZE_CLIENT, { serialize: () => JSON.stringify(meta) }, stats);
     stats.ms = Date.now() - started;
     try {
       saveLogger?.(stats);
@@ -502,7 +571,7 @@
       const loaded = await loadProject();
       const pruned = pruneStaleChangeSets(loaded);
       session.project = pruned;
-      if (pruned !== loaded) schedulePersist();
+      if (pruned !== loaded || hasUnsharedRecords()) schedulePersist();
     }
     return session.project;
   }

@@ -87,7 +87,7 @@ src/
 │   ├── snapshot/       # pure normalization of raw Figma data → typed snapshots
 │   ├── diff/           # deterministic snapshot-to-snapshot diffing
 │   ├── classifier/      # assigns category / severity / breaking confidence
-│   ├── storage/         # clientStorage + document plugin-data persistence
+│   ├── storage/         # document plugin-data persistence (+ reads old clientStorage records)
 │   ├── export/          # Markdown / JSON changelog generation
 │   ├── handlers/        # one module per kind of UI message (scan, release, review, ...)
 │   └── main.ts          # shows the UI and routes messages to handlers/

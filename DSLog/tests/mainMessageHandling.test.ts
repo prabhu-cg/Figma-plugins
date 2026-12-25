@@ -279,9 +279,8 @@ describe("main.ts message handling", () => {
     it("surfaces a thrown storage error as an error message instead of crashing", async () => {
       const { send } = await loadMainWithFakeFigma();
       await createBaseline(send);
-      const fig = (globalThis as never as { figma: { clientStorage: { setAsync: () => Promise<void> } } }).figma;
-      // Settings live in clientStorage, so that is the write a settings change makes.
-      fig.clientStorage.setAsync = async () => {
+      const fig = (globalThis as never as { figma: { root: { setPluginData: () => void } } }).figma;
+      fig.root.setPluginData = () => {
         throw new Error("storage full");
       };
       const current = stateOf(await send({ type: "get-state" })).settings;

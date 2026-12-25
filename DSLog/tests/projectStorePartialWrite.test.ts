@@ -63,10 +63,13 @@ describe("saveProject partial-write safety", () => {
 
   it("if saving meta fails after heavy succeeded, no baseline loads with an empty snapshot", async () => {
     await saveProject(projectWith("v1"));
-    fig.clientStorage.setAsync = async () => {
-      throw new Error("client storage full");
+    const original = fig.root.setPluginData;
+    fig.root.setPluginData = (key: string, value: string) => {
+      if (key.startsWith("dslog:meta:")) throw new Error("meta write failed");
+      original(key, value);
     };
-    await expect(saveProject(projectWith("v1", "v2"))).rejects.toThrow("client storage full");
+    await expect(saveProject(projectWith("v1", "v2"))).rejects.toThrow("meta write failed");
+    fig.root.setPluginData = original;
 
     const loaded = await loadProject();
     // Old meta (only v1) still resolves against the newer heavy data.

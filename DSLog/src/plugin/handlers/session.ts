@@ -1,5 +1,5 @@
 import type { Baseline, DesignSystemSnapshot, Project } from "@shared/types/project";
-import { hasUnreadableSnapshot, loadProject, saveProject } from "@plugin/storage";
+import { hasUnreadableSnapshot, hasUnsharedRecords, loadProject, saveProject } from "@plugin/storage";
 import { postToUi } from "@plugin/utils/postMessage";
 import { pruneStaleChangeSets } from "@shared/utils/changeSets";
 import type { ScanSummary } from "./scanSupport";
@@ -28,7 +28,8 @@ export async function ensureProject(): Promise<Project> {
     // Older versions kept every superseded scan forever; drop them once, and let the next save record that.
     const pruned = pruneStaleChangeSets(loaded);
     session.project = pruned;
-    if (pruned !== loaded) schedulePersist();
+    // Also save records recovered from this machine, so others who open the file get them.
+    if (pruned !== loaded || hasUnsharedRecords()) schedulePersist();
   }
   return session.project;
 }

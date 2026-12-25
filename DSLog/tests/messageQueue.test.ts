@@ -97,12 +97,12 @@ describe("message queue", () => {
     const changeSet = latestState(received).changeSets[0]!;
     const target = changeSet.changes[0]!;
 
-    // The next clientStorage write fails once — a settings change only writes meta there, so that is the first message's save.
-    const realSet = fig.clientStorage.setAsync;
+    // The next storage write fails once — a settings change only writes meta, so that is the first message's save.
+    const realSet = fig.root.setPluginData;
     let failures = 1;
-    fig.clientStorage.setAsync = async (key: string, value: string) => {
+    fig.root.setPluginData = (key: string, value: string) => {
       if (failures-- > 0) throw new Error("storage full");
-      return realSet(key, value);
+      realSet(key, value);
     };
 
     fire({ type: "update-settings", settings: { tracking: { components: false, tokens: false }, detection: { structural: false, tokens: false, properties: false, styles: false } } });

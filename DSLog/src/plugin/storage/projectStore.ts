@@ -1,5 +1,4 @@
 import {
-  STORAGE_CHUNK_SIZE_CLIENT,
   STORAGE_CHUNK_SIZE_PLUGIN_DATA,
   STORAGE_SCHEMA_VERSION,
 } from "@shared/constants/storage";
@@ -18,13 +17,17 @@ import { deleteChunked, readChunked, readChunkedRaw, writeChunkedSerialized } fr
 /**
  * Layout (see docs/storage-schema.md):
  *
- *   clientStorage   dslog:meta              baselines (without snapshots), releases, tracked entities, settings
- *   plugin data     dslog:manifest          which parts exist
+ *   plugin data     dslog:meta              baselines (without snapshots), releases, tracked entities, settings
+ *                   dslog:manifest          which parts exist
  *                   dslog:snap:<baselineId> one baseline's snapshot            (immutable once created)
  *                   dslog:cs:<changeSetId>  one change set                      (edited by review actions)
  *                   dslog:instances         the impact index, if built
  *
  * Each part is its own chunked blob, so a review action rewrites one change set instead of the whole project.
+ * Everything is stored in the document, so a project belongs to its file and everyone who opens that file sees it.
+ * Earlier versions kept `dslog:meta` in clientStorage (one copy per person, shared by all their files). That copy is
+ * only read now, to move its records into the file they came from.
+ *
  * The original single `dslog:heavy` blob is still read, and removed after the first save in the new layout.
  */
 const META_PREFIX = "dslog:meta";
@@ -95,6 +98,23 @@ export function hasUnreadableSnapshot(baselineId: string): boolean {
 }
 
 const EMPTY_SNAPSHOT: DesignSystemSnapshot = { components: [], tokens: [], collections: [] };
+
+/**
+ * Stored data that no record on hand describes, e.g. another person's baseline saved by an earlier version, whose
+ * records are still only on their machine. It is left out of the project but must survive every save. A value is
+ * only held for data from the original single-blob layout, which has to be rewritten as its own part.
+ */
+const preserved = {
+  snapshots: new Map<string, DesignSystemSnapshot | undefined>(),
+  changeSets: new Map<string, ChangeSet | undefined>(),
+};
+
+let unsharedRecords = false;
+
+/** True when the last load recovered records from clientStorage that the file doesn't have yet. */
+export function hasUnsharedRecords(): boolean {
+  return unsharedRecords;
+}
 
 // ---------------------------------------------------------------------------------------------------------
 // What was last written, so a save can skip parts that have not changed.
@@ -180,6 +200,10 @@ async function loadParts(): Promise<{
   snapshots: Record<string, DesignSystemSnapshot>;
   changeSets: ChangeSet[];
   instanceIndex?: InstanceIndex;
+  /** Every part the file holds, readable or not. */
+  snapshotIds: string[];
+  changeSetIds: string[];
+  isLegacy: boolean;
 }> {
   const map = recordsFor(pluginDataAdapter);
   const manifest = await readChunked<unknown>(pluginDataAdapter, MANIFEST_PREFIX);
@@ -187,7 +211,13 @@ async function loadParts(): Promise<{
   if (!isManifest(manifest)) {
     // Original layout: everything in one blob (or nothing stored yet).
     const legacy = await readChunked<unknown>(pluginDataAdapter, LEGACY_HEAVY_PREFIX);
-    return isLegacyHeavy(legacy) ? legacy : { snapshots: {}, changeSets: [] };
+    const data = isLegacyHeavy(legacy) ? legacy : { snapshots: {}, changeSets: [] };
+    return {
+      ...data,
+      snapshotIds: Object.keys(data.snapshots),
+      changeSetIds: data.changeSets.map((cs) => cs.id),
+      isLegacy: true,
+    };
   }
 
   const snapshots: Record<string, DesignSystemSnapshot> = {};
@@ -227,16 +257,78 @@ async function loadParts(): Promise<{
   }
 
   const instanceIndex = manifest.instanceIndex ? await readChunked<InstanceIndex>(pluginDataAdapter, INSTANCES_PREFIX) : undefined;
-  return { snapshots, changeSets, instanceIndex };
+  return {
+    snapshots,
+    changeSets,
+    instanceIndex,
+    snapshotIds: manifest.snapshots,
+    changeSetIds: manifest.changeSets,
+    isLegacy: false,
+  };
+}
+
+/**
+ * The file's own records, plus any from this person's old clientStorage copy whose snapshot is in this file.
+ * Matching on the snapshot is what keeps one file's records out of another.
+ */
+function mergeRecords(
+  inFile: StoredMeta | undefined,
+  local: StoredMeta | undefined,
+  snapshotIds: string[],
+): { meta: StoredMeta | undefined; recovered: boolean } {
+  const known = new Set(inFile?.baselines.map((b) => b.id));
+  const stored = new Set(snapshotIds);
+  const found = local?.baselines.filter((b) => stored.has(b.id) && !known.has(b.id)) ?? [];
+  if (!local || found.length === 0) return { meta: inFile, recovered: false };
+
+  const foundIds = new Set(found.map((b) => b.id));
+  const entityIds = new Set(inFile?.trackedEntities?.map((e) => e.id));
+  return {
+    recovered: true,
+    meta: {
+      schemaVersion: inFile?.schemaVersion ?? local.schemaVersion,
+      currentBaselineId: inFile?.currentBaselineId ?? local.currentBaselineId,
+      baselines: [...found, ...(inFile?.baselines ?? [])],
+      releases: [...local.releases.filter((r) => foundIds.has(r.baselineId)), ...(inFile?.releases ?? [])],
+      trackedEntities: [
+        ...(inFile?.trackedEntities ?? []),
+        ...(local.trackedEntities ?? []).filter((e) => !entityIds.has(e.id)),
+      ],
+      settings: inFile?.settings ?? local.settings,
+    },
+  };
 }
 
 export async function loadProject(): Promise<Project> {
-  const metaRaw = await readChunked<unknown>(clientStorageAdapter, META_PREFIX);
-  if (!isStoredMeta(metaRaw)) {
-    return createEmptyProject(STORAGE_SCHEMA_VERSION);
+  const heavy = await loadParts();
+  const inFile = await readChunked<unknown>(pluginDataAdapter, META_PREFIX);
+  const local = await readChunked<unknown>(clientStorageAdapter, META_PREFIX);
+  const { meta: metaRaw, recovered } = mergeRecords(
+    isStoredMeta(inFile) ? inFile : undefined,
+    isStoredMeta(local) ? local : undefined,
+    heavy.snapshotIds,
+  );
+  unsharedRecords = recovered;
+
+  const baselineIds = new Set(metaRaw?.baselines.map((b) => b.id));
+  const changeSets = heavy.changeSets.filter((cs) => baselineIds.has(cs.baselineId));
+  const used = new Set(changeSets.map((cs) => cs.id));
+
+  preserved.snapshots.clear();
+  preserved.changeSets.clear();
+  for (const id of heavy.snapshotIds) {
+    if (!baselineIds.has(id)) preserved.snapshots.set(id, heavy.isLegacy ? heavy.snapshots[id] : undefined);
+  }
+  for (const id of heavy.changeSetIds) {
+    if (used.has(id)) continue;
+    const changeSet = heavy.changeSets.find((cs) => cs.id === id);
+    // One that belongs to a known baseline but can't be read is dropped, as before.
+    if (changeSet ? !baselineIds.has(changeSet.baselineId) : baselineIds.size === 0) {
+      preserved.changeSets.set(id, heavy.isLegacy ? changeSet : undefined);
+    }
   }
 
-  const heavy = await loadParts();
+  if (!metaRaw) return createEmptyProject(STORAGE_SCHEMA_VERSION);
 
   const baselines: Baseline[] = metaRaw.baselines.map((b) => ({
     ...b,
@@ -253,7 +345,7 @@ export async function loadProject(): Promise<Project> {
     currentBaselineId: metaRaw.currentBaselineId,
     baselines,
     releases: metaRaw.releases ?? [],
-    changeSets: heavy.changeSets,
+    changeSets,
     trackedEntities: metaRaw.trackedEntities ?? [],
     instanceIndex: heavy.instanceIndex,
     settings: { ...DEFAULT_SETTINGS, ...metaRaw.settings },
@@ -308,8 +400,8 @@ async function removeUnlistedParts(manifest: Manifest, hadInstances: boolean): P
  * Order matters, and every step is safe to stop after:
  *   1. snapshots, change sets, impact index — new or changed parts only
  *   2. the manifest — the commit point for plugin data; it only ever names parts that already exist
- *   3. clean-up of parts the manifest no longer lists, and of the legacy blob
- *   4. meta (clientStorage) — last, so a failure here leaves older meta pointing at newer, superset data
+ *   3. meta — before any clean-up, so a failure here leaves older meta pointing at newer, superset data
+ *   4. clean-up of parts the manifest no longer lists, and of the legacy blob
  * A failure part-way leaves the previous project readable, and nothing is recorded as written until it is.
  */
 async function writeProject(project: Project): Promise<void> {
@@ -329,6 +421,14 @@ async function writeProject(project: Project): Promise<void> {
       stats,
     );
   }
+  // Data from the original layout that isn't ours to show still has to move into parts, or it would be lost
+  // along with the old blob.
+  for (const [id, source] of preserved.snapshots) {
+    if (source) await savePart(pluginDataAdapter, snapshotPrefix(id), STORAGE_CHUNK_SIZE_PLUGIN_DATA, { source }, stats);
+  }
+  for (const [id, source] of preserved.changeSets) {
+    if (source) await savePart(pluginDataAdapter, changeSetPrefix(id), STORAGE_CHUNK_SIZE_PLUGIN_DATA, { source }, stats);
+  }
   const hadInstances = recordsFor(pluginDataAdapter).has(INSTANCES_PREFIX);
   if (project.instanceIndex) {
     const instanceIndex = project.instanceIndex;
@@ -337,8 +437,8 @@ async function writeProject(project: Project): Promise<void> {
 
   const manifest: Manifest = {
     layout: 2,
-    snapshots: project.baselines.map((b) => b.id),
-    changeSets: project.changeSets.map((cs) => cs.id),
+    snapshots: [...project.baselines.map((b) => b.id), ...preserved.snapshots.keys()],
+    changeSets: [...project.changeSets.map((cs) => cs.id), ...preserved.changeSets.keys()],
     instanceIndex: project.instanceIndex !== undefined,
   };
   const manifestChanged = await savePart(
@@ -348,6 +448,17 @@ async function writeProject(project: Project): Promise<void> {
     { serialize: () => JSON.stringify(manifest) },
     stats,
   );
+
+  const meta: StoredMeta = {
+    schemaVersion: project.schemaVersion,
+    currentBaselineId: project.currentBaselineId,
+    baselines: project.baselines.map(({ snapshot: _snapshot, ...rest }) => rest),
+    releases: project.releases,
+    trackedEntities: project.trackedEntities,
+    settings: project.settings,
+  };
+  await savePart(pluginDataAdapter, META_PREFIX, STORAGE_CHUNK_SIZE_PLUGIN_DATA, { serialize: () => JSON.stringify(meta) }, stats);
+  unsharedRecords = false;
 
   if (manifestChanged) {
     try {
@@ -359,16 +470,6 @@ async function writeProject(project: Project): Promise<void> {
       // The project is already safely saved; leftovers are swept by the next save that changes the manifest.
     }
   }
-
-  const meta: StoredMeta = {
-    schemaVersion: project.schemaVersion,
-    currentBaselineId: project.currentBaselineId,
-    baselines: project.baselines.map(({ snapshot: _snapshot, ...rest }) => rest),
-    releases: project.releases,
-    trackedEntities: project.trackedEntities,
-    settings: project.settings,
-  };
-  await savePart(clientStorageAdapter, META_PREFIX, STORAGE_CHUNK_SIZE_CLIENT, { serialize: () => JSON.stringify(meta) }, stats);
 
   stats.ms = Date.now() - started;
   // Diagnostics only: the project is already saved, so a failing logger must not fail the save.

@@ -1,28 +1,26 @@
 # Storage schema
 
-DSLog stores everything locally, split across two Figma storage backends,
-so that "close Figma, reopen, reopen DSLog, still see the baseline" (V1
-acceptance criterion) holds regardless of which machine reopens the file.
+A DSLog project is stored in the document it describes, using plugin data
+(`figma.root.getPluginData` / `setPluginData`). It travels with the file, so
+anyone who opens the file sees the same baselines, releases, review notes and
+settings, and different files never share anything.
 
-## Where things live
+Earlier versions kept the metadata (`dslog:meta`) in `figma.clientStorage`,
+which is one copy per person shared by all their files. That copy is now only
+read, never written: on load, any baseline in it whose snapshot is stored in
+this file is recovered (with its releases) and saved into the file.
 
-| Backend | API | Scope | What's stored |
-|---|---|---|---|
-| **Plugin data** | `figma.root.getPluginData` / `setPluginData` | Attached to the document, travels with the `.fig` file | The heavy stuff, one part each: a `DesignSystemSnapshot` per baseline (all scanned components + tokens), each `ChangeSet`, and the impact index |
-| **clientStorage** | `figma.clientStorage` | Per-user, this machine only | Compact project metadata: baseline/release records *without* their snapshot payloads, and `Settings` |
+Stored data that no record on hand describes — for example another person's
+baseline from an earlier version, not yet recovered on their machine — is left
+out of the project but kept in the manifest, so saving never deletes it.
 
-This split exists because plugin data is what actually persists with the
-file (so a teammate opening the same file on a different machine sees the
-same tracked baselines), while `clientStorage` is fast, small, and — per
-the product spec's explicit storage strategy — the right place for
-"compact project metadata."
+Known limit: two people running DSLog on the same file at the same time are
+not merged; the last save wins.
 
 ## Chunking
 
-Both `figma.clientStorage` values and plugin-data values are capped in
-size by the platform. `src/plugin/storage/chunking.ts` splits a
-JSON-serialized blob into fixed-size chunks (clientStorage: 800,000
-characters; plugin data: 40,000 bytes, well under its 100 kB per-entry cap —
+Plugin-data values are capped in size by the platform. `src/plugin/storage/chunking.ts` splits a
+JSON-serialized blob into fixed-size chunks (40,000 bytes, well under its 100 kB per-entry cap —
 see `shared/constants/storage.ts`) written under keys
 `<prefix>:g<gen>:chunk:0`, `<prefix>:g<gen>:chunk:1`, ... plus a
 `<prefix>:index` key recording `{ count, gen }`. Reading walks the index and
@@ -47,8 +45,8 @@ the previous data stays fully readable. (Previously chunks were overwritten
 in place before the index, so a failed save could leave a mix of old and new
 chunks that read back as corrupt — i.e. an empty project.)
 
-`saveProject` writes the plugin-data parts first and the meta blob last (see
-"Saving only what changed"). Plugin data holds every baseline's snapshot, so if
+`saveProject` writes the snapshot and change-set parts before the meta blob (see
+"Saving only what changed"), so if
 the meta write fails afterwards, the older meta still finds all of its
 snapshots in the newer plugin data and no baseline loads with an empty
 snapshot.
@@ -71,7 +69,7 @@ interface Project {
 On disk this is split into a small metadata blob plus one chunked blob per part:
 
 ```ts
-// clientStorage, prefix "dslog:meta"
+// plugin data, prefix "dslog:meta"
 interface StoredMeta {
   schemaVersion: number;
   currentBaselineId?: string;
@@ -115,8 +113,8 @@ Write order, every step safe to stop after:
 
 1. new or changed snapshots, change sets and impact index
 2. the manifest — the commit point for plugin data; it only ever names parts that exist
-3. clean-up of parts the manifest no longer lists (and of any left by an earlier crash), then of the legacy blob
-4. meta (clientStorage) — last, so a failure leaves older meta pointing at newer, superset data
+3. meta — before any clean-up, so a failure leaves older meta pointing at newer, superset data
+4. clean-up of parts the manifest no longer lists (and of any left by an earlier crash), then of the legacy blob
 
 ### The original layout
 

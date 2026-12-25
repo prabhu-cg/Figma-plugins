@@ -123,13 +123,13 @@ describe("saving only what changed", () => {
     expect(writes.some((k) => k.startsWith("dslog:cs:cs1:"))).toBe(false);
   });
 
-  it("a settings-only change touches no plugin data at all", async () => {
+  it("a settings-only change rewrites only the records, no snapshot or change set", async () => {
     const project = makeProject();
     await saveProject(project);
     writes.length = 0;
     project.settings = { ...project.settings, tracking: { ...project.settings.tracking, tokens: !project.settings.tracking.tokens } };
     await saveProject(project);
-    expect(writes).toEqual([]);
+    expect(writes.every((k) => k.startsWith("dslog:meta:"))).toBe(true);
     expect(last(stats).partsWritten).toBe(1); // meta
     expect((await loadProject()).settings.tracking.tokens).toBe(project.settings.tracking.tokens);
   });
@@ -227,6 +227,16 @@ describe("the original single-blob layout", () => {
     expect(loaded.baselines.map((b) => b.id)).toEqual(["b1", "b2"]);
     expect(loaded.baselines[0]!.snapshot).toEqual(project.baselines[0]!.snapshot);
     expect(loaded.changeSets.map((cs) => cs.id)).toEqual(["cs1", "cs2"]);
+  });
+
+  it("survives being saved over by someone who has no records for it", async () => {
+    await writeLegacy(makeProject());
+    await fig.clientStorage.deleteAsync("dslog:meta:index");
+    const stranger = await loadProject();
+    expect(stranger.baselines).toEqual([]);
+    await saveProject(stranger);
+    for (const id of ["b1", "b2"]) expect(pluginDataKeys()).toContain(`dslog:snap:${id}:index`);
+    for (const id of ["cs1", "cs2"]) expect(pluginDataKeys()).toContain(`dslog:cs:${id}:index`);
   });
 
   it("is converted by the next save, and the old blob is removed", async () => {
