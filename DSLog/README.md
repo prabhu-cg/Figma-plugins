@@ -67,6 +67,18 @@ human-written changelog.
     engine a regular scan uses, against snapshots that are already kept
     forever, so nothing new is scanned.
 
+## Where your data is stored
+
+A DSLog project is saved inside the Figma file it describes. Anyone who opens
+that file with DSLog sees its baselines, releases, review and migration notes,
+and settings. Nothing leaves Figma.
+
+- **Upgrading from 1.0.0:** baseline and release records used to be kept on
+  your own machine. Open each file you track once, on the machine where you
+  created its baselines, to move them into the file.
+- **Working together:** two people running DSLog on the same file at the same
+  time are not merged; the last save wins.
+
 ## Tech stack
 
 - TypeScript (strict), React, Vite

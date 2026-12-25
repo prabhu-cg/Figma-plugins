@@ -1,6 +1,6 @@
 {
   "name": "dslog",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "DSLog — Design System Change tracker for Figma. Local-first, no backend, no AI, no telemetry.",
   "private": true,
   "type": "module",
