@@ -37,6 +37,15 @@ npm run typecheck
 
 In the Figma desktop app, choose **Plugins → Development → Import plugin from manifest** and pick `manifest.json`.
 
+## Publishing to the monorepo
+
+`main` holds several plugins, each in its own folder, so don't merge this branch into it. Clone the repository once to `~/Documents/Personal/.documint-monorepo`, then:
+
+```bash
+npm run publish:monorepo -- --dry-run          # preview
+npm run publish:monorepo -- "Commit message"   # commit and push Documint/
+```
+
 ## Support
 
 Report problems at <https://github.com/prabhu-cg/Figma-plugins/issues>.
