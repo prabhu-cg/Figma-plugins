@@ -32,7 +32,7 @@ Free, local and private. The whole audit runs inside the Figma plugin sandbox: n
 - Issue workflow: filter, sort, select, bulk resolve/ignore/reopen with undo, keyboard shortcuts, jump-to-layer in Figma.
 - Hard constraints: no network access, no external runtime dependencies, UI must be a single self-contained HTML file (Figma plugin UIs cannot fetch external scripts, styles or fonts), plugin sandbox code is a separate bundle (`dist/code.js`).
 - Terminology in use: component, component set, variant, variable, collection, token (variables + styles), module (audit category), health score.
-- Undecided: final plugin id and Community listing details (the manifest id is still `designlens-local-dev`); pricing is not applicable while it stays free.
+- The Figma plugin id is `1718914603167911843`. Pricing is not applicable while it stays free.
 
 ## Brand Commitments
 - Name: DesignLens, set as "Design" + "Lens" with the second part in the brand accent.
