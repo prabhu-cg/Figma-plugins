@@ -1,5 +1,7 @@
 # DesignLens
 
+[Install from Figma Community](https://www.figma.com/community/plugin/1718914603167911843) · [Report an issue](https://github.com/prabhu-cg/Figma-plugins/issues/new?labels=designlens)
+
 A free, local Design System Auditor for Figma. DesignLens scans a file's components, variants,
 variables, and styles, runs a registry of independent audit rules against them, and produces an
 interactive health dashboard plus exportable reports (Markdown, JSON) — entirely inside
