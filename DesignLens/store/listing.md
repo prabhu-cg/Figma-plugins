@@ -48,7 +48,7 @@ None. `manifest.json` sets `networkAccess.allowedDomains` to `["none"]`.
 - Writes one small piece of plugin data on the document root (a random id) so that results for unsaved/local files are kept separate per file. Everything else is stored in the plugin's local client storage.
 
 ## Support
-Issues and questions: https://github.com/prabhu-cg/Figma-plugins/issues (add a support email here if you prefer one).
+Issues and questions: https://github.com/prabhu-cg/Figma-plugins/issues/new?labels=designlens (add a support email here if you prefer one).
 
 ## Release notes (first version)
 First public release. File-wide audit with ~40 rules across 11 categories, health score and trend, Audit workflow with bulk actions and undo, Markdown/JSON reports, light/dark themes, WCAG AA/AAA contrast setting.

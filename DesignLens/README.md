@@ -145,13 +145,13 @@ src/
     App.tsx                Top-level layout/routing
     state/                  useScan (postMessage bridge + persisted state), useTheme
     components/             Nav, Dashboard, Charts (donut/gauge/sparkline), Views, Filters, IssueList
-    export/                 JSON / CSV / Markdown / PDF report builders (client-side, jsPDF for PDF)
+    export/                 Markdown and JSON report builders (client-side)
 ```
 
 ## Scope notes / honest limitations
 
 This is a from-scratch build of a very large brief. The architecture (rule registry, async scanner,
-scoring model, full dashboard, all four export formats, clientStorage persistence, trend indicators,
+scoring model, full dashboard, Markdown and JSON export, clientStorage persistence, trend indicators,
 issue status tracking) is complete and functional end-to-end. Rule *coverage* per category is broad
 but still not the exhaustive checklist in the original brief (~40 rules across the 11 categories) —
 adding more is mechanical given the pattern above. A few specific caveats:
@@ -159,10 +159,7 @@ adding more is mechanical given the pattern above. A few specific caveats:
 - **Unused-component and unused-variable detection** only sees usage within the currently scanned
   file. A component/variable with zero hits may still be consumed by other files in a multi-file
   library — the recommendations say so explicitly.
-- **Manrope** is referenced via `font-family` with system-font fallbacks; no font binary is bundled
-  (the plugin can't fetch one at runtime given `networkAccess: none`, and none was available to embed
-  at build time). Add a base64 `@font-face` in `src/ui/styles/global.css` if pixel-exact brand
-  typography matters for your use case.
+- **Manrope** (Latin subset) is bundled and inlined into `dist/ui.html`; other scripts fall back to system fonts.
 - Contrast/typography/spacing/visual checks read directly off node geometry and paints; they don't
   attempt to resolve complex nested blend modes or effects beyond simple opacity compositing.
 
@@ -176,3 +173,12 @@ demo data, and are generated from the built plugin:
 ```bash
 npm run build && npm run store:assets   # needs a local Chrome (override with CHROME_PATH)
 ```
+
+## Support
+
+[Report an issue](https://github.com/prabhu-cg/Figma-plugins/issues/new?labels=designlens)
+
+## License
+
+MIT. See [LICENSE](LICENSE). The bundled Manrope font is under the SIL Open Font License 1.1
+(`src/ui/MANROPE-OFL-LICENSE.txt`).
