@@ -85,17 +85,10 @@ export function separateIconsFromComponents(
   regularComponents: ComponentDocumentation[];
   iconLibrary: IconLibraryData | null;
 } {
-  // Debug: log a few components with their page names
-  console.log('separateIconsFromComponents - sample components:');
-  components.slice(0, 5).forEach((c) => {
-    console.log(`  ${c.name}: pageName="${c.pageName}", isIcon=${isIconComponent(c, c.pageName)}`);
-  });
-
   // Detect icons using page name as primary signal, then structural heuristics
   const icons = components.filter((comp) => isIconComponent(comp, comp.pageName));
   const regularComponents = components.filter((c) => !isIconComponent(c, c.pageName));
 
-  console.log(`separateIconsFromComponents - Total: ${components.length}, Icons: ${icons.length}, Regular: ${regularComponents.length}`);
 
   if (icons.length === 0) {
     return { regularComponents: components, iconLibrary: null };

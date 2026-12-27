@@ -3,6 +3,7 @@
 // the last spec, resize behaviour, contrast per state, and spacing redlines.
 // All deterministic — computed from the node tree, no inference.
 
+import { variableById, localCollections } from '../figma-lookup';
 import { createFrame, createText, createSurface, createRow, loadFont, DESIGN } from './figma-primitives';
 import { createDocSection } from './figma-primitives';
 
@@ -42,7 +43,7 @@ function solidFill(n: any): RGB | null {
 function varName(id: any): string | null {
   try {
     if (!id) return null;
-    const v = figma.variables.getVariableById(id);
+    const v = variableById(id);
     return v ? v.name : null;
   } catch (_) { return null; }
 }
@@ -515,7 +516,7 @@ export function auditContrastSet(selectedNode: any, specSource: any): ContrastAu
 
   // Variable modes (e.g. Light / Dark), measured on a throwaway instance.
   try {
-    const collections = (figma.variables.getLocalVariableCollections() as any[]) || [];
+    const collections = localCollections();
     const col = collections.find((c) => Array.isArray(c.modes) && c.modes.length > 1);
     if (col && typeof specSource?.createInstance === 'function') {
       for (const mode of col.modes.slice(0, 4)) {

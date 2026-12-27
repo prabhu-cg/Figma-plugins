@@ -24,7 +24,8 @@ module.exports = (env, argv) => ({
     rules: [
       {
         test: /\.tsx?$/,
-        use: 'ts-loader',
+        // ES modules let webpack drop the icons the UI never imports.
+        use: { loader: 'ts-loader', options: { compilerOptions: { module: 'esnext' } } },
         exclude: /node_modules/,
       },
     ],

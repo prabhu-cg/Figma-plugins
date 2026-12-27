@@ -19,6 +19,9 @@ function postSelection() {
 
 figma.on('selectionchange', postSelection);
 
+// Drawing can't be interrupted, so a cancelled run's spec is removed when it ends.
+let cancelled = false;
+
 figma.ui.onmessage = async (msg: UiToPluginMessage) => {
   if (msg.type === 'READY') {
     postSelection();
@@ -31,12 +34,13 @@ figma.ui.onmessage = async (msg: UiToPluginMessage) => {
   }
 
   if (msg.type === 'CANCEL') {
-    // Generation can't be interrupted mid-flight in a Figma plugin worker,
-    // but we acknowledge the cancel so the UI can reset immediately.
-    console.log('Plugin: generation cancelled by user');
+    cancelled = true;
   }
 
   if (msg.type === 'GENERATE') {
+    cancelled = false;
+    const page = figma.currentPage;
+    const before = new Set(page.children.map((n) => n.id));
     try {
       const result = await generateDocumentation(
         figma.currentPage.selection,
@@ -51,6 +55,10 @@ figma.ui.onmessage = async (msg: UiToPluginMessage) => {
           } as PluginToUiMessage);
         }
       );
+
+      if (cancelled) {
+        page.children.filter((n) => !before.has(n.id) && n.name.endsWith(' — Specs')).forEach((n) => n.remove());
+      }
 
       const selectedNames = figma.currentPage.selection
         .map((node: any) => node.name)
@@ -67,6 +75,6 @@ figma.ui.onmessage = async (msg: UiToPluginMessage) => {
 
   if (msg.type === 'NAVIGATE_TO_PAGE') {
     const page = figma.root.children.find((p: any) => p.id === msg.pageId);
-    if (page) figma.currentPage = page as PageNode;
+    if (page) await figma.setCurrentPageAsync(page as PageNode);
   }
 };

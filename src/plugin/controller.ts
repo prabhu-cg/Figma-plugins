@@ -96,16 +96,16 @@ export async function generateDocumentation(
 
   try {
     onProgress('EXTRACTING_STYLES', 0, total);
-    const colorStyles = extractColorStyles();
-    const textStyles = extractTextStyles();
-    const effectStyles = extractEffectStyles();
-    const gridStyles = extractGridStyles();
+    const colorStyles = await extractColorStyles();
+    const textStyles = await extractTextStyles();
+    const effectStyles = await extractEffectStyles();
+    const gridStyles = await extractGridStyles();
 
     onProgress('EXTRACTING_VARIABLES', 1, total);
-    const colorVariables = extractColorVariables();
-    const spacingVariables = extractSpacingVariables();
-    const borderRadiusVariables = extractBorderRadiusVariables();
-    const borderWidthVariables = extractBorderWidthVariables();
+    const colorVariables = await extractColorVariables();
+    const spacingVariables = await extractSpacingVariables();
+    const borderRadiusVariables = await extractBorderRadiusVariables();
+    const borderWidthVariables = await extractBorderWidthVariables();
 
     onProgress('EXTRACTING_COMPONENTS', 2, total);
     const { components, variantsByComponentId } = extractComponents(componentSelection);

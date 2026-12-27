@@ -1,3 +1,4 @@
+import { variableById, localCollections, preloadLookups } from '../figma-lookup';
 import {
   createDocHeader,
   createDocSection,
@@ -189,7 +190,7 @@ function getFillVariableName(node: any, fillIndex: number): string | null {
     if (!binding) return null;
     const id = (binding as any).id;
     if (!id) return null;
-    const variable = figma.variables.getVariableById(id);
+    const variable = variableById(id);
     return variable ? variable.name : null;
   } catch (_) {
     return null;
@@ -207,7 +208,7 @@ function getStrokeVariableName(node: any, strokeIndex: number): string | null {
     if (!binding) return null;
     const id = (binding as any).id;
     if (!id) return null;
-    const variable = figma.variables.getVariableById(id);
+    const variable = variableById(id);
     return variable ? variable.name : null;
   } catch (_) {
     return null;
@@ -770,7 +771,7 @@ async function renderFoundationsSection(docContainer: FrameNode, foundations: an
 
 async function renderModesSection(docContainer: FrameNode, specSource: any, sectionWidth: number): Promise<void> {
   try {
-    const collections = (figma.variables.getLocalVariableCollections() as any[]) || [];
+    const collections = localCollections();
     const collection = collections.find((c) => Array.isArray(c.modes) && c.modes.length > 1);
     const MODES_SUB = 'The same component rendered in each variable mode.';
     if (!collection || !specSource) {
@@ -838,6 +839,13 @@ export async function renderFigmaPage(
     includeRedlines?: boolean;
   }
 ): Promise<string> {
+  // Fetched before drawing: under dynamic-page access these lookups are async.
+  const nodesById = new Map<string, any>();
+  for (const component of components || []) {
+    if (component.id) nodesById.set(component.id, await figma.getNodeByIdAsync(component.id).catch(() => null));
+  }
+  await preloadLookups([selectedNode, ...Array.from(nodesById.values())].filter(Boolean));
+
   const currentPage = figma.currentPage;
   if (!currentPage) throw new Error('No active page in Figma');
 
@@ -1016,7 +1024,7 @@ export async function renderFigmaPage(
 
     // ── 5. Anatomy (single components render theirs above) ──────────────────
     if (includeAnatomy && !isSingleComponent && component.id) {
-      const node = safeGet(() => figma.getNodeById(component.id));
+      const node = safeGet(() => nodesById.get(component.id));
       if (node) {
         const anatomySection = await createDocSection(contentParent, 'Anatomy', sectionWidth);
         try {
@@ -1028,7 +1036,7 @@ export async function renderFigmaPage(
     // ── 5b. Modes (per component; capped so large multi-component docs don't balloon) ──
     if (renderOptions?.includeModes === true && !isSingleComponent && components.length <= 12 && component.id) {
       try {
-        const compNode = safeGet(() => figma.getNodeById(component.id));
+        const compNode = safeGet(() => nodesById.get(component.id));
         const compSpecSource = compNode
           ? ((compNode as any).type === 'COMPONENT_SET'
               ? (safeGet(() => (compNode as any).defaultVariant) || compNode)

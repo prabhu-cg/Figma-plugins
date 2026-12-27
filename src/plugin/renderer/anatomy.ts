@@ -3,6 +3,7 @@
 // "Parts" are what a reader can see or swap: text, shapes, painted frames and
 // nested components. Unpainted wrappers are layout, so they go in the table.
 
+import { variableById, styleById } from '../figma-lookup';
 import { createFrame, createText, createSurface, createRow, formatSpecValue, DESIGN } from './figma-primitives';
 import { pickSide, spread, type Box, type Side } from './geometry';
 
@@ -279,14 +280,14 @@ const TYPE_NAMES: Record<string, string> = {
 };
 
 function variableName(id: any): string | null {
-  return safeGet(() => (id ? figma.variables.getVariableById(id)?.name : null)) || null;
+  return safeGet(() => (id ? variableById(id)?.name : null)) || null;
 }
 
 /** The variable or shared style behind a paint, if any. */
 function tokenFor(node: any, kind: 'fills' | 'strokes'): string | null {
   const bound = safeGet(() => node.boundVariables?.[kind]?.[0]?.id);
   const styleId = safeGet(() => (kind === 'fills' ? node.fillStyleId : node.strokeStyleId));
-  const style = typeof styleId === 'string' && styleId ? safeGet(() => figma.getStyleById(styleId)?.name) : null;
+  const style = typeof styleId === 'string' && styleId ? safeGet(() => styleById(styleId)?.name) : null;
   return variableName(bound) || style || null;
 }
 
@@ -318,7 +319,7 @@ function partFacts(node: any, specsOf: SpecsOf): Array<Spec & { swatch?: RGB }> 
 
   if (node.type === 'TEXT') {
     const styleId = safeGet(() => node.textStyleId);
-    const style = typeof styleId === 'string' && styleId ? safeGet(() => figma.getStyleById(styleId)?.name) : null;
+    const style = typeof styleId === 'string' && styleId ? safeGet(() => styleById(styleId)?.name) : null;
     const size = [get(typography, 'Size'), get(typography, 'Line height')].filter(Boolean).join(' / ');
     const font = get(typography, 'Font')?.replace(/\s{2,}/g, ' ');
     out.push({ label: 'Type', value: style || [font, size].filter(Boolean).join(', ') });

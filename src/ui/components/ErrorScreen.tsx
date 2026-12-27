@@ -16,7 +16,7 @@ interface ErrorScreenProps {
 }
 
 function getErrorGuidance(message: string): { title: string; solution: string } {
-  if (message.includes('Design to Doc') || message.includes('getLocalFileExtensionSource')) {
+  if (message.includes('getLocalFileExtensionSource')) {
     return {
       title: 'Library Component Issue',
       solution: 'Try selecting components from your own file instead of library components. Some design libraries may have compatibility issues.',
