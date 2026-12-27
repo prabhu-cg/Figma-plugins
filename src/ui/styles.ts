@@ -2,23 +2,23 @@ import type { ProgressStep } from '@/types/messages';
 
 // Figma native design palette
 export const colors = {
-  bg: '#ffffff',
-  surface: '#F8F8FA',
-  border: '#E6E6E8',
+  bg: 'var(--bg)',
+  surface: 'var(--surface)',
+  border: 'var(--border)',
   borderHover: '#C74504',
   accent: '#C74504',
-  accentHover: '#A93A03',
-  textPrimary: '#1e1e1e',
-  textSecondary: '#5E5E63',
-  textTertiary: '#757579',
+  accentHover: 'var(--accent-text)',
+  textPrimary: 'var(--text)',
+  textSecondary: 'var(--text-2)',
+  textTertiary: 'var(--text-3)',
   error: '#C72929',
   warning: '#ffa800',
   success: '#1bc47d',
   info: '#C74504',
-  disabled: '#C4C4C8',
-  hoverBg: '#FFF7EC',
+  disabled: 'var(--disabled)',
+  hoverBg: 'var(--tint)',
   hoverBorder: '#C74504',
-  badgeBg: '#FFF7EC',
+  badgeBg: 'var(--tint)',
   badgeBorder: '#C74504',
   badgeText: '#C74504',
 };
@@ -427,7 +427,7 @@ export const errorCircleStyle = {
   width: 56,
   height: 56,
   borderRadius: '50%',
-  background: `${colors.error}15`,
+  background: 'transparent',
   border: `2px solid ${colors.error}`,
   display: 'flex' as const,
   alignItems: 'center' as const,
@@ -474,14 +474,33 @@ export const toggleSwitchThumbStyle = (isEnabled: boolean) => ({
 if (typeof document !== 'undefined') {
   const style = document.createElement('style');
   style.textContent = `
-    .dm-option { cursor: pointer; transition: background-color 0.15s ease-out, border-color 0.15s ease-out; }
-    .dm-option:hover { background: #FFF7EC; }
-    .dm-option:has(input:checked) { border-color: #C74504; background: #FFF7EC; }
-    .dm-option:has(input:focus-visible), button:focus-visible { outline: 2px solid #C74504; outline-offset: 2px; }
-    .dm-option input { position: absolute; opacity: 0; pointer-events: none; }
-    .dm-option .dm-check { transition: background-color 0.15s ease-out, border-color 0.15s ease-out; }
-    .dm-option input:checked + .dm-check { background: #C74504; border-color: #C74504; }
-    ::selection { background: #FFE3CC; }
+    .dm-rail { width: 200px; flex-shrink: 0; display: flex; flex-direction: column; padding: 12px 8px; overflow: auto; background: var(--surface); border-right: 1px solid var(--border); }
+    .dm-tabs { display: flex; flex-direction: column; gap: 2px; }
+    .dm-nav { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; text-align: left; white-space: nowrap; padding: 8px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); font: 500 12px Inter, sans-serif; cursor: pointer; }
+    .dm-nav:hover { background: var(--hover); color: var(--text); }
+    .dm-nav[aria-selected="true"], .dm-nav[aria-current="page"] { background: var(--tint); color: var(--accent-text); }
+    .dm-nav:disabled { cursor: default; opacity: 0.55; }
+    .dm-list { display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px; }
+    .dm-row { position: relative; display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 6px; font-size: 12px; color: var(--text); cursor: pointer; }
+    .dm-row:hover { background: var(--hover); }
+    .dm-row input { position: absolute; opacity: 0; pointer-events: none; }
+    .dm-check { flex-shrink: 0; width: 16px; height: 16px; border-radius: 4px; border: 1.5px solid var(--text-3); background: var(--bg); display: flex; align-items: center; justify-content: center; box-sizing: border-box; }
+    .dm-row input:checked + .dm-check { background: #C74504; border-color: #C74504; }
+    .dm-row:has(input:focus-visible), button:focus-visible { outline: 2px solid #C74504; outline-offset: -2px; }
+    .dm-link { padding: 0 8px; border: 0; background: none; color: var(--accent-text); font: 600 12px Inter, sans-serif; cursor: pointer; }
+    .dm-switch { flex-shrink: 0; position: relative; width: 28px; height: 16px; border-radius: 8px; background: var(--text-3); transition: background-color 0.15s ease-out; }
+    .dm-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: transform 0.15s ease-out; }
+    .dm-row input:checked + .dm-switch { background: #C74504; }
+    .dm-row input:checked + .dm-switch::after { transform: translateX(12px); }
+    .dm-segments { display: flex; gap: 2px; margin-top: 8px; padding: 2px; border-radius: 8px; background: var(--surface); }
+    .dm-segments label { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; height: 28px; border-radius: 6px; font-size: 12px; color: var(--text-2); cursor: pointer; }
+    .dm-segments label:has(input:checked) { background: var(--tint); color: var(--accent-text); }
+    .dm-segments label:has(input:focus-visible) { outline: 2px solid #C74504; outline-offset: -2px; }
+    .dm-segments input { position: absolute; opacity: 0; pointer-events: none; }
+    ::selection { background: var(--selection); }
+    :root { color-scheme: light; --bg: #ffffff; --surface: #F8F8FA; --border: #E6E6E8; --text: #1e1e1e; --text-2: #5E5E63; --text-3: #757579; --tint: #FDEBDD; --accent-text: #9C3602; --hover: rgba(0,0,0,0.05); --disabled: #C4C4C8; --selection: #FFE3CC; }
+    :root[data-theme="dark"] { color-scheme: dark; --bg: #1E1E20; --surface: #27272A; --border: #3C3C40; --text: #F2F2F3; --text-2: #B9B9C0; --text-3: #94949C; --tint: #44291A; --accent-text: #FFA474; --hover: rgba(255,255,255,0.07); --disabled: #55555B; --selection: #6B3A1F; }
+    body { margin: 0; background: var(--bg); color: var(--text); }
     @media (prefers-reduced-motion: reduce) { * { animation-duration: 1ms !important; transition-duration: 1ms !important; } }
     @keyframes spin {
       from {

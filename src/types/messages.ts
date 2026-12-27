@@ -34,13 +34,17 @@ export interface GenerationResult {
   };
 }
 
+export type ThemeMode = 'light' | 'dark' | 'system';
+
 export type PluginToUiMessage =
+  | { type: 'THEME'; theme: ThemeMode }
   | { type: 'SELECTION_CHANGED'; count: number; selectedNames?: string[] }
   | { type: 'PROGRESS'; step: ProgressStep; index: number; total: number; percent: number }
   | { type: 'COMPLETE'; result: GenerationResult; selectedNames?: string[] }
   | { type: 'ERROR'; message: string };
 
 export type UiToPluginMessage =
+  | { type: 'SET_THEME'; theme: ThemeMode }
   | { type: 'GENERATE'; options: GenerationOptions }
   | { type: 'NAVIGATE_TO_PAGE'; pageId: string }
   | { type: 'CANCEL' }

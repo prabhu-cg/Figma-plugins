@@ -1,27 +1,14 @@
 import React from 'react';
-import {
-  TreeStructure,
-  SlidersHorizontal,
-  Wheelchair,
-  Palette,
-  CircleHalf,
-  BracketsCurly,
-  Eyedropper,
-  Check,
-  Coins,
-  ArrowsHorizontal,
-  Ruler,
-} from 'phosphor-react';
+import { Check } from 'phosphor-react';
 import type { GenerationOptions, ProgressStep } from '@/types/messages';
 import {
   buttonStyle,
   buttonHoverStyle,
   buttonDisabledStyle,
   STEP_LABELS,
-  exportCardStyle,
-  exportCardHoverStyle,
   colors,
 } from '../styles';
+import { CONTENT_KEYS, PRESETS, type PresetId, type SectionKey } from '../presets';
 
 function SpinnerRing() {
   return (
@@ -39,8 +26,11 @@ function SpinnerRing() {
 
 interface IdleScreenProps {
   selectionCount: number;
+  selectedNames?: string[];
   options: GenerationOptions;
   onOptionsChange: (options: GenerationOptions) => void;
+  tab: PresetId;
+  onReset: () => void;
   onGenerate: () => void;
   onCancel?: () => void;
   isMinting?: boolean;
@@ -48,161 +38,78 @@ interface IdleScreenProps {
   mintingPercent?: number;
 }
 
-type SectionKey = keyof GenerationOptions;
-
 interface SectionDef {
   key: SectionKey;
   title: string;
-  description: string;
-  icon: React.ReactNode;
+  detail: string;
 }
 
-const iconProps = { size: 22, color: colors.textPrimary, weight: 'regular' as const };
-
-const CORE_SECTIONS: SectionDef[] = [
+// Adding a section is one entry here; presets and counts follow from it.
+const GROUPS: Array<{ label: string; sections: SectionDef[] }> = [
   {
-    key: 'includeAnatomy',
-    title: 'Anatomy',
-    description: 'Layer breakdown with a numbered diagram and per-part specs',
-    icon: <TreeStructure {...iconProps} />,
+    label: 'Structure',
+    sections: [
+      { key: 'includeAnatomy', title: 'Anatomy', detail: 'A numbered diagram with one card per part' },
+      { key: 'includeProps', title: 'Properties', detail: 'Every component property and its values, with visual comparisons' },
+      { key: 'includeRedlines', title: 'Redlines', detail: 'Measures padding and gaps directly on the component' },
+      { key: 'includeResize', title: 'Resizing', detail: 'Shows the component at three widths and flags overflow' },
+    ],
   },
   {
-    key: 'includeProps',
-    title: 'Properties',
-    description: 'Every component property and its values, with visual comparisons',
-    icon: <SlidersHorizontal {...iconProps} />,
+    label: 'Quality',
+    sections: [
+      { key: 'includeAccessibility', title: 'Accessibility', detail: 'Inferred role, keyboard and ARIA guidance, target size, and text contrast in every state and mode' },
+      { key: 'includeHealth', title: 'Token coverage', detail: 'How much of the component uses tokens and styles, and which fixed values match an existing token' },
+    ],
   },
   {
-    key: 'includeAccessibility',
-    title: 'Accessibility',
-    description: 'Inferred role, keyboard and ARIA guidance, target size, and text contrast in every state and mode',
-    icon: <Wheelchair {...iconProps} />,
-  },
-  {
-    key: 'includeHealth',
-    title: 'Token coverage',
-    description: 'How much of the component uses tokens and styles, and which fixed values match an existing token',
-    icon: <Coins {...iconProps} />,
-  },
-];
-
-const OPTIONAL_SECTIONS: SectionDef[] = [
-  {
-    key: 'includeResize',
-    title: 'Resizing',
-    description: 'Shows the component at a narrow, default and wide width, and flags overflow',
-    icon: <ArrowsHorizontal {...iconProps} />,
-  },
-  {
-    key: 'includeRedlines',
-    title: 'Redlines',
-    description: 'Measures padding and gaps directly on the component',
-    icon: <Ruler {...iconProps} />,
-  },
-  {
-    key: 'includeFoundations',
-    title: 'Foundations',
-    description: 'Adds a page listing the color, text and spacing styles and variables in your file',
-    icon: <Palette {...iconProps} />,
-  },
-  {
-    key: 'includeModes',
-    title: 'Modes',
-    description: 'Shows the component in each variable mode, like Light and Dark. Needs a variable collection with 2+ modes',
-    icon: <CircleHalf {...iconProps} />,
-  },
-  {
-    key: 'themeFromDesignSystem',
-    title: 'Match design system colors',
-    description: "Colors the spec page (header rule, markers) with your brand color instead of Documint orange. Falls back if none is found",
-    icon: <Eyedropper {...iconProps} />,
-  },
-  {
-    key: 'exportDataJson',
-    title: 'Export raw data (JSON)',
-    description: 'Also download the full documentation as a machine-readable JSON file',
-    icon: <BracketsCurly {...iconProps} />,
+    label: 'Theming',
+    sections: [
+      { key: 'includeFoundations', title: 'Foundations', detail: 'Lists the color, text and spacing styles and variables in your file' },
+      { key: 'includeModes', title: 'Modes', detail: 'Shows the component in each variable mode. Needs a variable collection with 2+ modes' },
+    ],
   },
 ];
 
 export function IdleScreen({
   selectionCount,
+  selectedNames,
   options,
   onOptionsChange,
+  tab,
+  onReset,
   onGenerate,
   onCancel,
   isMinting = false,
   mintingStep,
   mintingPercent,
 }: IdleScreenProps) {
-  const [hoveredCard, setHoveredCard] = React.useState<string | null>(null);
   const [isHoveringButton, setIsHoveringButton] = React.useState(false);
 
   const toggle = (key: SectionKey) => {
     onOptionsChange({ ...options, [key]: !options[key] });
   };
 
-  const selectedCount = [...CORE_SECTIONS, ...OPTIONAL_SECTIONS]
-    .filter((s) => options[s.key]).length;
+  const selectedCount = CONTENT_KEYS.filter((key) => options[key]).length;
+  const preset = PRESETS.find((p) => p.id === tab)!;
+  const isCustom = CONTENT_KEYS.some((key) => !!options[key] !== preset.keys.includes(key));
 
   const canGenerate = selectionCount > 0 && selectedCount > 0;
 
-  const renderCard = (section: SectionDef) => {
+  const renderRow = (section: SectionDef) => {
     const isChecked = !!options[section.key];
     return (
-      <label
-        key={section.key}
-        className="dm-option"
-        style={{
-          position: 'relative',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 12,
-          padding: '10px 12px',
-          borderRadius: 8,
-          border: `1px solid ${isChecked ? colors.borderHover : colors.border}`,
-          background: isChecked ? colors.hoverBg : colors.bg,
-        }}
-      >
-        <input
-          type="checkbox"
-          checked={isChecked}
-          onChange={() => toggle(section.key)}
-        />
-        <span
-          className="dm-check"
-          aria-hidden="true"
-          style={{
-            flexShrink: 0,
-            width: 18,
-            height: 18,
-            borderRadius: 5,
-            border: `1.5px solid ${isChecked ? colors.borderHover : colors.textTertiary}`,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          {isChecked && <Check size={12} color="white" weight="bold" />}
+      <label key={section.key} className="dm-row" title={section.detail}>
+        <input type="checkbox" checked={isChecked} onChange={() => toggle(section.key)} />
+        <span className="dm-check" aria-hidden="true">
+          {isChecked && <Check size={11} color="white" weight="bold" />}
         </span>
-        <span style={{ flex: 1, minWidth: 0 }}>
-          <span style={{ display: 'block', fontSize: 13, fontWeight: 600, color: colors.textPrimary, marginBottom: 2 }}>
-            {section.title}
-          </span>
-          <span style={{ display: 'block', fontSize: 12, color: colors.textSecondary, lineHeight: 1.4 }}>
-            {section.description}
-          </span>
-        </span>
+        {section.title}
       </label>
     );
   };
 
-  const groupHeader = (label: string, sublabel: string) => (
-    <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 8 }}>
-      <h2 style={{ margin: 0, fontSize: 12, fontWeight: 600, color: colors.textPrimary }}>{label}</h2>
-      <span style={{ fontSize: 12, color: colors.textTertiary }}>{sublabel}</span>
-    </div>
-  );
+  const content = GROUPS.flatMap((g) => g.sections);
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
@@ -240,34 +147,14 @@ export function IdleScreen({
         </div>
       )}
 
-      {/* Options list */}
       {!isMinting && (
-        <div style={{
-          flex: 1,
-          overflow: 'auto',
-          padding: '16px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 10,
-          minHeight: 0,
-        }}>
-          <div style={{ marginBottom: 2 }}>
-            <div style={{ fontSize: 14, fontWeight: 600, color: colors.textPrimary, marginBottom: 2 }}>
-              Choose what to document
-            </div>
-            <div style={{ fontSize: 12, color: colors.textSecondary, lineHeight: 1.4 }}>
-              Pick the sections for your spec page.
-            </div>
+          <div id="spec-panel" role="tabpanel" aria-labelledby={`tab-${tab}`} style={{ flex: 1, minWidth: 0, overflow: 'auto', padding: 24, background: colors.bg }}>
+            <p style={{ margin: '0 0 12px', fontSize: 12, lineHeight: 1.5, color: colors.textSecondary }}>{preset.output}</p>
+            <div role="group" aria-label="Sections" className="dm-list">{content.map(renderRow)}</div>
+            {isCustom && (
+              <button type="button" className="dm-link" onClick={onReset} style={{ marginTop: 12 }}>Reset to default</button>
+            )}
           </div>
-
-          {groupHeader('Core', 'On by default')}
-          <div role="group" aria-label="Core sections" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>{CORE_SECTIONS.map(renderCard)}</div>
-
-          {groupHeader('Optional', 'Off by default')}
-          <div role="group" aria-label="Optional sections" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>{OPTIONAL_SECTIONS.map(renderCard)}</div>
-
-          
-        </div>
       )}
 
       {/* Footer */}
@@ -322,7 +209,7 @@ export function IdleScreen({
         ) : (
           <>
             <div style={{ textAlign: 'center', marginBottom: 8, fontSize: 12, color: colors.textSecondary }}>
-              {selectionCount} item{selectionCount !== 1 ? 's' : ''} selected · {selectedCount} section{selectedCount !== 1 ? 's' : ''}
+              {selectedNames && selectedNames.length === 1 ? selectedNames[0] : `${selectionCount} items`} · {selectedCount} section{selectedCount !== 1 ? 's' : ''}
             </div>
             <button
               onClick={onGenerate}

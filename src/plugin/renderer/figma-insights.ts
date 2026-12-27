@@ -3,7 +3,7 @@
 // the last spec, resize behaviour, contrast per state, and spacing redlines.
 // All deterministic — computed from the node tree, no inference.
 
-import { createFrame, createText, loadFont, DESIGN } from './figma-primitives';
+import { createFrame, createText, createSurface, createRow, loadFont, DESIGN } from './figma-primitives';
 import { createDocSection } from './figma-primitives';
 
 type RGB = { r: number; g: number; b: number };
@@ -58,36 +58,6 @@ function note(parent: FrameNode, text: string, tone: 'secondary' | 'text' = 'sec
   });
   t.textAutoResize = 'HEIGHT';
   t.layoutSizingHorizontal = 'FILL';
-}
-
-function surface(parent: FrameNode, name: string): FrameNode {
-  const f = createFrame(parent, name, {
-    autoLayout: true,
-    layoutMode: 'VERTICAL',
-    spacing: 0,
-    padding: { top: 4, right: DESIGN.spacing.lg, bottom: 4, left: DESIGN.spacing.lg },
-    background: DESIGN.colors.background,
-    cornerRadius: DESIGN.radius.md,
-  });
-  f.layoutSizingHorizontal = 'FILL';
-  return f;
-}
-
-function hairlineRow(parent: FrameNode, name: string, last: boolean): FrameNode {
-  const row = createFrame(parent, name, {
-    autoLayout: true,
-    layoutMode: 'HORIZONTAL',
-    spacing: DESIGN.spacing.lg,
-    padding: { top: 10, right: 0, bottom: 10, left: 0 },
-  });
-  row.layoutSizingHorizontal = 'FILL';
-  row.counterAxisAlignItems = 'MIN';
-  row.strokes = [{ type: 'SOLID', color: DESIGN.colors.border }];
-  row.strokeTopWeight = 0;
-  row.strokeLeftWeight = 0;
-  row.strokeRightWeight = 0;
-  row.strokeBottomWeight = last ? 0 : 1;
-  return row;
 }
 
 function fixedText(row: FrameNode, text: string, width: number, opts: { weight?: string; color?: RGB } = {}): TextNode {
@@ -224,32 +194,6 @@ export async function renderHealthSection(
     'text'
   );
 
-  const list = surface(section, 'Coverage');
-  const TRACK = 200;
-  rows.forEach((r, i) => {
-    const row = hairlineRow(list, `Coverage: ${r.label}`, i === rows.length - 1);
-    row.counterAxisAlignItems = 'CENTER';
-    fixedText(row, r.label, 130);
-
-    const track = createFrame(row, 'Track', { background: DESIGN.colors.border, cornerRadius: 3 });
-    track.resize(TRACK, 6);
-    const fillW = Math.max(r.bound === 0 ? 0 : 6, Math.round((r.bound / r.total) * TRACK));
-    if (fillW > 0) {
-      const fill = figma.createRectangle();
-      fill.resize(fillW, 6);
-      fill.cornerRadius = 3;
-      fill.fills = [{ type: 'SOLID', color: r.bound === r.total ? DESIGN.colors.success : DESIGN.colors.primary }];
-      track.appendChild(fill);
-    }
-
-    const t = createText(row, `${r.bound} of ${r.total}`, {
-      fontSize: DESIGN.typography.sizes.base,
-      fontWeight: DESIGN.typography.weights.medium,
-      color: DESIGN.colors.text,
-    });
-    t.textAutoResize = 'WIDTH_AND_HEIGHT';
-  });
-
   if (suggestions.length > 0) {
     const head = createText(section, 'Fixed values that match an existing token', {
       fontSize: DESIGN.typography.sizes.lg,
@@ -257,16 +201,14 @@ export async function renderHealthSection(
       color: DESIGN.colors.text,
     });
     head.textAutoResize = 'WIDTH_AND_HEIGHT';
-    const sl = surface(section, 'Suggestions');
+    const sl = createSurface(section, 'Suggestions');
     suggestions.forEach((s, i) => {
-      const row = hairlineRow(sl, `Suggestion ${i + 1}`, i === suggestions.length - 1);
+      const row = createRow(sl, `Suggestion ${i + 1}`, i === suggestions.length - 1);
       fixedText(row, s.layer, 130, { weight: DESIGN.typography.weights.medium, color: DESIGN.colors.text });
       fixedText(row, s.what, 110);
       const tk = fixedText(row, `Use ${s.token}`, 200, { weight: DESIGN.typography.weights.medium, color: DESIGN.colors.primary });
       tk.layoutSizingHorizontal = 'FILL';
     });
-  } else if (bound < total) {
-    note(section, 'Some values are fixed, but none match a token in this file.');
   }
 }
 
@@ -361,6 +303,14 @@ function diffSnapshotsSpec(prev: SpecSnapshot, next: SpecSnapshot): ChangeLine[]
   return out;
 }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** dd/mmm/yyyy. Built by hand: Figma's sandbox ignores locale date options. */
+export function formatDate(iso: string): string {
+  const d = new Date(iso);
+  return `${String(d.getDate()).padStart(2, '0')}/${MONTHS[d.getMonth()]}/${d.getFullYear()}`;
+}
+
 export async function renderChangesSection(
   doc: FrameNode,
   prev: SpecSnapshot | null,
@@ -368,19 +318,15 @@ export async function renderChangesSection(
   width: number
 ): Promise<void> {
   if (!prev) return;
-  const when = new Date(prev.at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
   const changes = diffSnapshotsSpec(prev, next);
+  if (changes.length === 0) return; // nothing to report, so no section
 
-  const section = await createDocSection(doc, 'Changes', width, `Compared with the spec generated on ${when}.`);
-  if (changes.length === 0) {
-    note(section, 'Nothing has changed since then.');
-    return;
-  }
+  const section = await createDocSection(doc, 'Changes', width, `Compared with the spec generated on ${formatDate(prev.at)}.`);
 
   const MAX = 14;
-  const list = surface(section, 'Changes');
+  const list = createSurface(section, 'Changes');
   changes.slice(0, MAX).forEach((c, i) => {
-    const row = hairlineRow(list, `Change ${i + 1}`, i === Math.min(changes.length, MAX) - 1 && changes.length <= MAX);
+    const row = createRow(list, `Change ${i + 1}`, i === Math.min(changes.length, MAX) - 1 && changes.length <= MAX);
     fixedText(row, c.kind, 70, {
       weight: DESIGN.typography.weights.semibold,
       color: c.kind === 'Added' ? DESIGN.colors.success : c.kind === 'Removed' ? DESIGN.colors.danger : DESIGN.colors.primary,
@@ -389,7 +335,7 @@ export async function renderChangesSection(
     t.layoutSizingHorizontal = 'FILL';
   });
   if (changes.length > MAX) {
-    const row = hairlineRow(list, 'More', true);
+    const row = createRow(list, 'More', true);
     const t = fixedText(row, `+${changes.length - MAX} more changes`, 300);
     t.layoutSizingHorizontal = 'FILL';
   }
@@ -587,7 +533,7 @@ export function auditContrastSet(selectedNode: any, specSource: any): ContrastAu
   const fails = measured.filter((r) => !r.passes);
   const summary = fails.length === 0
     ? `All ${measured.length} state${measured.length === 1 ? '' : 's'} pass AA`
-    : `${fails.length} of ${measured.length} states fail AA. Details at the end of this spec`;
+    : `${fails.length} of ${measured.length} states fail AA. Listed at the end of this spec`;
   return { measured, fails, summary };
 }
 
@@ -597,30 +543,43 @@ export async function renderContrastSection(
   width: number
 ): Promise<void> {
   const { measured, fails } = audit;
+  if (fails.length === 0) return; // Accessibility already says all states pass
   const section = await createDocSection(
-    doc, 'Text contrast details', width,
-    'Text against its background in every state. Normal text needs 4.5:1, large text 3:1.'
+    doc, 'Contrast failures', width,
+    'Normal text needs 4.5:1 against its background, large text 3:1.'
   );
 
   const MAX_ROWS = 12;
-  const shown = measured.length <= MAX_ROWS ? measured : fails.slice(0, MAX_ROWS);
+  const shown = fails.slice(0, MAX_ROWS);
   if (shown.length === 0) return;
 
-  const list = surface(section, 'Contrast');
-  shown.forEach((r, i) => {
-    const row = hairlineRow(list, `Contrast: ${r.name}`, i === shown.length - 1);
-    fixedText(row, r.name, 190, { weight: DESIGN.typography.weights.medium, color: DESIGN.colors.text });
-    fixedText(row, r.passes ? 'Pass' : 'Fails', 50, {
+  // "type = toasts · state = error" repeated per row is hard to scan: give each
+  // property its own column when every row shares the same ones.
+  const split = shown.map((r) => r.name.split(' · ').map((x) => x.split(' = ')));
+  const keys = split[0].map((pair) => pair[0]);
+  const columnar = split.every((pairs) =>
+    pairs.length === keys.length && pairs.every((pair, i) => pair.length === 2 && pair[0] === keys[i]));
+  const headings = columnar ? keys : ['State'];
+  const colW = Math.min(170, Math.floor((width - 460) / headings.length));
+
+  const list = createSurface(section, 'Contrast');
+  const head = createRow(list, 'Header', false);
+  [...headings.map((h) => [h, colW] as const), ['Result', 60] as const, ['Lowest ratio', 100] as const, ['On layer', 150] as const]
+    .forEach(([label, w]) => fixedText(head, label, w, { color: DESIGN.colors.textTertiary }));
+
+  shown.slice().sort((a, b) => Number(a.passes) - Number(b.passes)).forEach((r, i) => {
+    const row = createRow(list, `Contrast: ${r.name}`, i === shown.length - 1);
+    const cells = columnar ? r.name.split(' · ').map((x) => x.split(' = ')[1]) : [r.name];
+    cells.forEach((c) => fixedText(row, c, colW, { weight: DESIGN.typography.weights.medium, color: DESIGN.colors.text }));
+    fixedText(row, r.passes ? 'Pass' : 'Fails', 60, {
       weight: DESIGN.typography.weights.semibold,
       color: r.passes ? DESIGN.colors.success : DESIGN.colors.danger,
     });
-    const d = fixedText(row, `${r.worst.toFixed(1)}:1  ·  ${r.layer}`, 200);
-    d.layoutSizingHorizontal = 'FILL';
+    fixedText(row, `${r.worst.toFixed(1)}:1`, 100);
+    fixedText(row, r.layer, 150).layoutSizingHorizontal = 'FILL';
   });
-  if (measured.length > MAX_ROWS) {
-    note(section, fails.length > MAX_ROWS
-      ? `Showing ${MAX_ROWS} of ${fails.length} failing states.`
-      : `${measured.length - fails.length} passing states are not listed.`);
+  if (fails.length > MAX_ROWS) {
+    note(section, `Showing ${MAX_ROWS} of ${fails.length} failing states.`);
   }
 }
 
@@ -644,11 +603,13 @@ export async function renderRedlineSection(
   );
 
   const inst: any = specSource.createInstance();
+  const MARGIN = 56;
+  const scale = Math.min(1, (width - MARGIN * 2) / inst.width);
+  if (scale < 1) inst.rescale(scale);
   const iw = inst.width;
   const ih = inst.height;
   if (typeof iw !== 'number' || typeof ih !== 'number') { inst.remove(); return; }
 
-  const MARGIN = 56;
   const dw = Math.max(width, iw + MARGIN * 2);
   const dh = ih + MARGIN * 2;
   const diagram = figma.createFrame();
@@ -707,7 +668,7 @@ export async function renderRedlineSection(
     pill.x = Math.round(x + w / 2 - pill.width / 2);
     pill.y = Math.round(y + h / 2 - pill.height / 2);
   };
-  const px = (v: number) => `${Math.round(v * 10) / 10}`;
+  const px = (v: number) => `${Math.round((v / scale) * 10) / 10}`;
 
   walk(inst, (n, depth) => {
     if (depth > 3 || count >= REDLINE_MAX) return;

@@ -1,16 +1,15 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import type { GenerationOptions, PluginToUiMessage, UiToPluginMessage, ProgressStep } from '@/types/messages';
+import type { GenerationOptions, ThemeMode, PluginToUiMessage, UiToPluginMessage, ProgressStep } from '@/types/messages';
 import type { GenerationResult } from '@/types/messages';
 import { IdleScreen } from './components/IdleScreen';
 import { EmptyStateScreen } from './components/EmptyStateScreen';
 import { ErrorScreen } from './components/ErrorScreen';
-import {
-  containerStyle,
-  headerStyle,
-  headerTitleStyle,
-  headerIntroStyle,
-} from './styles';
+import { Sidebar } from './components/Sidebar';
+import { SettingsScreen } from './components/SettingsScreen';
+import { applyTheme } from './theme';
+import { containerStyle } from './styles';
+import { CONTENT_KEYS, PRESETS, defaultPicks, withPicks, type PresetId } from './presets';
 
 const DEFAULT_OPTIONS: GenerationOptions = {
   includeAnatomy: true,
@@ -77,7 +76,27 @@ type AppState = IdleState | GeneratingState | ErrorState;
 
 function App() {
   const [state, setState] = React.useState<AppState>({ phase: 'idle', selectionCount: 0 });
-  const [options, setOptions] = React.useState<GenerationOptions>(DEFAULT_OPTIONS);
+  const [settings, setSettings] = React.useState<GenerationOptions>(DEFAULT_OPTIONS);
+  // Each tab remembers its own section choices. Held here because the screen
+  // remounts while generating.
+  const [tab, setTab] = React.useState<PresetId>('overview');
+  const [picks, setPicks] = React.useState(defaultPicks);
+  const options = withPicks(settings, picks[tab]);
+  const [isSettings, setIsSettings] = React.useState(false);
+  const [theme, setTheme] = React.useState<ThemeMode>('system');
+  React.useEffect(() => applyTheme(theme), [theme]);
+  const changeTheme = (next: ThemeMode) => {
+    setTheme(next);
+    parent.postMessage({ pluginMessage: { type: 'SET_THEME', theme: next } }, '*');
+  };
+
+  const setOptions = (next: GenerationOptions) => {
+    setSettings(next);
+    setPicks((prev) => ({ ...prev, [tab]: CONTENT_KEYS.filter((key) => next[key]) }));
+  };
+  const resetTab = () => {
+    setPicks((prev) => ({ ...prev, [tab]: PRESETS.find((p) => p.id === tab)!.keys }));
+  };
   const lastSelectionRef = React.useRef(0);
   const selectedNamesRef = React.useRef<string[]>([]);
   const cancelledRef = React.useRef(false);
@@ -90,6 +109,11 @@ function App() {
       if (!msg) return;
 
       switch (msg.type) {
+        case 'THEME': {
+          setTheme(msg.theme);
+          break;
+        }
+
         case 'SELECTION_CHANGED': {
           lastSelectionRef.current = msg.count;
           if (msg.selectedNames) {
@@ -163,33 +187,27 @@ function App() {
   const selectionCount = state.selectionCount;
 
   return (
-    <div style={{
-      ...containerStyle,
-      display: 'flex',
-      flexDirection: 'column',
-      height: '100vh',
-    }}>
-      <header style={headerStyle}>
-        <div style={{ flex: 1 }}>
-          <div style={headerTitleStyle}>Docu<span style={{ color: '#C74504' }}>mint</span></div>
-          <div style={headerIntroStyle}>Generate a spec page for the components you select in Figma</div>
-        </div>
-      </header>
+    <div style={{ ...containerStyle, flexDirection: 'row', height: '100vh' }}>
+      <Sidebar
+        tab={tab}
+        isSettings={isSettings}
+        disabled={state.phase === 'generating'}
+        onTabChange={(next) => { setTab(next); setIsSettings(false); }}
+        onSettings={() => setIsSettings(true)}
+      />
 
-      <div style={{
-        flex: 1,
-        overflow: 'hidden',
-        display: 'flex',
-        flexDirection: 'column',
-        minHeight: 0,
-      }}>
-        {state.phase === 'idle' && selectionCount === 0 && <EmptyStateScreen />}
+      <main style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', background: 'var(--bg)' }}>
+        {isSettings && <SettingsScreen options={options} onOptionsChange={setOptions} theme={theme} onThemeChange={changeTheme} />}
+        {!isSettings && state.phase === 'idle' && selectionCount === 0 && <EmptyStateScreen />}
 
-        {state.phase === 'idle' && selectionCount > 0 && (
+        {!isSettings && state.phase === 'idle' && selectionCount > 0 && (
           <IdleScreen
             selectionCount={selectionCount}
+            selectedNames={selectedNamesRef.current}
             options={options}
             onOptionsChange={setOptions}
+            tab={tab}
+            onReset={resetTab}
             onGenerate={handleGenerate}
             isMinting={false}
           />
@@ -200,6 +218,8 @@ function App() {
             selectionCount={state.selectionCount}
             options={options}
             onOptionsChange={setOptions}
+            tab={tab}
+            onReset={resetTab}
             onGenerate={handleGenerate}
             isMinting={true}
             mintingStep={state.step}
@@ -208,14 +228,14 @@ function App() {
           />
         )}
 
-        {state.phase === 'error' && (
+        {!isSettings && state.phase === 'error' && (
           <ErrorScreen
             message={state.message}
             selectionCount={state.selectionCount}
             onRetry={handleReset}
           />
         )}
-      </div>
+      </main>
     </div>
   );
 }

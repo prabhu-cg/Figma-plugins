@@ -129,9 +129,10 @@ export function createFrame(
   const frame = figma.createFrame();
   frame.name = name;
 
-  if (options.background) {
-    frame.fills = [{ type: 'SOLID', color: options.background }];
-  }
+  // Figma gives new frames a white fill and clips them. Both are wrong for
+  // layout wrappers: the white shows as blocks inside tinted panels.
+  frame.fills = options.background ? [{ type: 'SOLID', color: options.background }] : [];
+  frame.clipsContent = false;
   if (options.borderColor && options.borderWidth) {
     frame.strokes = [{ type: 'SOLID', color: options.borderColor }];
     frame.strokeWeight = options.borderWidth;
@@ -177,6 +178,39 @@ export function createFrame(
 
   parent.appendChild(frame);
   return frame;
+}
+
+// ─── Panel primitives ───────────────────────────────────────────────────────
+// Every tinted panel shares one inset: 4px + 12px row padding = 16px all round.
+
+export function createSurface(parent: FrameNode, name: string): FrameNode {
+  const f = createFrame(parent, name, {
+    autoLayout: true,
+    layoutMode: 'VERTICAL',
+    spacing: 0,
+    padding: { top: 4, right: DESIGN_SYSTEM.spacing.lg, bottom: 4, left: DESIGN_SYSTEM.spacing.lg },
+    background: DESIGN_SYSTEM.colors.background,
+    cornerRadius: DESIGN_SYSTEM.radius.md,
+  });
+  f.layoutSizingHorizontal = 'FILL';
+  return f;
+}
+
+export function createRow(parent: FrameNode, name: string, last: boolean): FrameNode {
+  const row = createFrame(parent, name, {
+    autoLayout: true,
+    layoutMode: 'HORIZONTAL',
+    spacing: DESIGN_SYSTEM.spacing.lg,
+    padding: { top: DESIGN_SYSTEM.spacing.md, right: 0, bottom: DESIGN_SYSTEM.spacing.md, left: 0 },
+  });
+  row.layoutSizingHorizontal = 'FILL';
+  row.counterAxisAlignItems = 'MIN';
+  row.strokes = [{ type: 'SOLID', color: DESIGN_SYSTEM.colors.border }];
+  row.strokeTopWeight = 0;
+  row.strokeLeftWeight = 0;
+  row.strokeRightWeight = 0;
+  row.strokeBottomWeight = last ? 0 : 1;
+  return row;
 }
 
 export function createDivider(parent: FrameNode, width: number = 400): RectangleNode {
@@ -338,12 +372,7 @@ export async function createPropertyGrid(
   properties: Array<{ label: string; value: string }>,
   width: number = 400
 ): Promise<FrameNode> {
-  const grid = createFrame(parent, 'Doc/PropertyGrid', {
-    autoLayout: true,
-    layoutMode: 'VERTICAL',
-    spacing: 0,
-  });
-  grid.layoutSizingHorizontal = 'FILL';
+  const grid = createSurface(parent, 'Doc/PropertyGrid');
 
   await loadFont(DESIGN_SYSTEM.typography.fontFamily, DESIGN_SYSTEM.typography.weights.medium);
   await loadFont(DESIGN_SYSTEM.typography.fontFamily, DESIGN_SYSTEM.typography.weights.regular);
@@ -351,20 +380,7 @@ export async function createPropertyGrid(
   const LABEL_W = 140;
 
   properties.forEach(({ label, value }, index) => {
-    const row = createFrame(grid, 'Property Row', {
-      autoLayout: true,
-      layoutMode: 'HORIZONTAL',
-      spacing: DESIGN_SYSTEM.spacing.lg,
-      padding: { top: DESIGN_SYSTEM.spacing.md, right: 0, bottom: DESIGN_SYSTEM.spacing.md, left: 0 },
-    });
-    row.layoutSizingHorizontal = 'FILL';
-    // Hairline between rows (not zebra) — easier to track label → value.
-    row.strokes = [{ type: 'SOLID', color: DESIGN_SYSTEM.colors.border }];
-    row.strokeWeight = 1;
-    row.strokeTopWeight = 0;
-    row.strokeLeftWeight = 0;
-    row.strokeRightWeight = 0;
-    row.strokeBottomWeight = index === properties.length - 1 ? 0 : 1;
+    const row = createRow(grid, 'Property Row', index === properties.length - 1);
 
     createText(row, label, {
       fontSize: DESIGN_SYSTEM.typography.sizes.base,
@@ -568,47 +584,6 @@ function hexToRgb(hex: string) {
   };
 }
 
-// ─── Spec line (inline, wraps) ─────────────────────────────────────────────
-// One calm line of "label value · label value" — labels quiet, values firm.
-// Replaces the wall of boxed chips used per anatomy part.
-
-export function createSpecLine(
-  parent: FrameNode,
-  specs: Array<{ label: string; value: string }>
-): TextNode | null {
-  if (specs.length === 0) return null;
-  const SEP = '   ·   ';
-  const ranges: Array<{ start: number; end: number }> = [];
-  let full = '';
-  specs.forEach((sp, i) => {
-    if (i > 0) full += SEP;
-    const label = sp.label.toLowerCase();
-    const value = formatSpecValue(sp.value);
-    full += `${label} `;
-    ranges.push({ start: full.length, end: full.length + value.length });
-    full += value;
-  });
-
-  const t = createText(parent, full, {
-    fontSize: DESIGN_SYSTEM.typography.sizes.sm,
-    fontWeight: DESIGN_SYSTEM.typography.weights.regular,
-    color: DESIGN_SYSTEM.colors.textSecondary,
-    lineHeight: DESIGN_SYSTEM.typography.lineHeights.sm,
-  });
-  t.textAutoResize = 'HEIGHT';
-  t.layoutSizingHorizontal = 'FILL';
-  try {
-    ranges.forEach(({ start, end }) => {
-      t.setRangeFontName(start, end, {
-        family: DESIGN_SYSTEM.typography.fontFamily,
-        style: DESIGN_SYSTEM.typography.weights.medium,
-      });
-      t.setRangeFills(start, end, [{ type: 'SOLID', color: DESIGN_SYSTEM.colors.text }]);
-    });
-  } catch (_) { /* range styling is cosmetic */ }
-  return t;
-}
-
 // ─── Property list (grouped key/value rows) ────────────────────────────────
 // One quiet surface, one row per fact: icon + label on the left, value on the
 // right, hairlines between. Colors get a swatch. Replaces the 2-column grid of
@@ -622,30 +597,10 @@ export async function createPropertyCards(
   await loadFont(DESIGN_SYSTEM.typography.fontFamily, DESIGN_SYSTEM.typography.weights.medium);
   await loadFont(DESIGN_SYSTEM.typography.fontFamily, DESIGN_SYSTEM.typography.weights.regular);
 
-  const list = createFrame(parent, 'Doc/PropertyList', {
-    autoLayout: true,
-    layoutMode: 'VERTICAL',
-    spacing: 0,
-    padding: { top: 4, right: DESIGN_SYSTEM.spacing.lg, bottom: 4, left: DESIGN_SYSTEM.spacing.lg },
-    background: DESIGN_SYSTEM.colors.background,
-    cornerRadius: DESIGN_SYSTEM.radius.md,
-  });
-  list.layoutSizingHorizontal = 'FILL';
+  const list = createSurface(parent, 'Doc/PropertyList');
 
   properties.forEach(({ label, value, icon }, index) => {
-    const row = createFrame(list, 'Property Row', {
-      autoLayout: true,
-      layoutMode: 'HORIZONTAL',
-      spacing: DESIGN_SYSTEM.spacing.lg,
-      padding: { top: 10, right: 0, bottom: 10, left: 0 },
-    });
-    row.layoutSizingHorizontal = 'FILL';
-    row.counterAxisAlignItems = 'MIN';
-    row.strokes = [{ type: 'SOLID', color: DESIGN_SYSTEM.colors.border }];
-    row.strokeTopWeight = 0;
-    row.strokeLeftWeight = 0;
-    row.strokeRightWeight = 0;
-    row.strokeBottomWeight = index === properties.length - 1 ? 0 : 1;
+    const row = createRow(list, 'Property Row', index === properties.length - 1);
 
     const labelCell = createFrame(row, 'Label', {
       autoLayout: true,
@@ -697,62 +652,29 @@ export async function createPropertyCards(
 }
 
 // ─── Props table ───────────────────────────────────────────────────────────
-// Name | Type | Default | Options — the quick-reference above the exhibits.
 
 export async function createPropsTable(
   parent: FrameNode,
-  rows: Array<{ name: string; type: string; defaultValue: string; options: string }>
+  rows: Array<{ name: string; options: string }>
 ): Promise<FrameNode> {
-  await loadFont(DESIGN_SYSTEM.typography.fontFamily, DESIGN_SYSTEM.typography.weights.medium);
-  await loadFont(DESIGN_SYSTEM.typography.fontFamily, DESIGN_SYSTEM.typography.weights.regular);
   await loadFont(DESIGN_SYSTEM.typography.fontFamily, DESIGN_SYSTEM.typography.weights.semibold);
+  await loadFont(DESIGN_SYSTEM.typography.fontFamily, DESIGN_SYSTEM.typography.weights.regular);
 
-  const table = createFrame(parent, 'Doc/PropsTable', {
-    autoLayout: true,
-    layoutMode: 'VERTICAL',
-    spacing: 0,
-    padding: { top: 0, right: DESIGN_SYSTEM.spacing.lg, bottom: 4, left: DESIGN_SYSTEM.spacing.lg },
-    background: DESIGN_SYSTEM.colors.background,
-    cornerRadius: DESIGN_SYSTEM.radius.md,
-  });
-  table.layoutSizingHorizontal = 'FILL';
-
-  const COLS = [130, 80, 110];
-  const cell = (row: FrameNode, text: string, i: number, style: 'head' | 'name' | 'body') => {
-    const t = createText(row, text, {
-      fontSize: style === 'head' ? DESIGN_SYSTEM.typography.sizes.sm : DESIGN_SYSTEM.typography.sizes.base,
-      fontWeight: style === 'name' ? DESIGN_SYSTEM.typography.weights.semibold
-        : style === 'head' ? DESIGN_SYSTEM.typography.weights.medium
-        : DESIGN_SYSTEM.typography.weights.regular,
-      color: style === 'name' ? DESIGN_SYSTEM.colors.text
-        : style === 'head' ? DESIGN_SYSTEM.colors.textTertiary
-        : DESIGN_SYSTEM.colors.textSecondary,
-      width: i < 3 ? COLS[i] : 200,
+  const table = createSurface(parent, 'Doc/PropsTable');
+  rows.forEach((r, i) => {
+    const row = createRow(table, r.name, i === rows.length - 1);
+    createText(row, r.name, {
+      fontWeight: DESIGN_SYSTEM.typography.weights.semibold,
+      color: DESIGN_SYSTEM.colors.text,
+      width: 200,
       lineHeight: DESIGN_SYSTEM.typography.lineHeights.base,
     });
-    t.textAutoResize = 'HEIGHT';
-    if (i === 3) t.layoutSizingHorizontal = 'FILL';
-  };
-
-  const addRow = (vals: string[], style: 'head' | 'body', last = false) => {
-    const row = createFrame(table, style === 'head' ? 'Header' : 'Row', {
-      autoLayout: true,
-      layoutMode: 'HORIZONTAL',
-      spacing: DESIGN_SYSTEM.spacing.md,
-      padding: { top: 10, right: 0, bottom: 10, left: 0 },
-    });
-    row.layoutSizingHorizontal = 'FILL';
-    row.counterAxisAlignItems = 'MIN';
-    row.strokes = [{ type: 'SOLID', color: DESIGN_SYSTEM.colors.border }];
-    row.strokeTopWeight = 0;
-    row.strokeLeftWeight = 0;
-    row.strokeRightWeight = 0;
-    row.strokeBottomWeight = last ? 0 : 1;
-    vals.forEach((v, i) => cell(row, v, i, style === 'head' ? 'head' : i === 0 ? 'name' : 'body'));
-  };
-
-  addRow(['Property', 'Type', 'Default', 'Options'], 'head');
-  rows.forEach((r, i) => addRow([r.name, r.type, r.defaultValue, r.options], 'body', i === rows.length - 1));
+    createText(row, r.options, {
+      color: DESIGN_SYSTEM.colors.textSecondary,
+      width: 200,
+      lineHeight: DESIGN_SYSTEM.typography.lineHeights.base,
+    }).layoutSizingHorizontal = 'FILL';
+  });
   return table;
 }
 

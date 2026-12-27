@@ -3,7 +3,7 @@
 import { generateDocumentation } from './controller';
 import type { UiToPluginMessage, PluginToUiMessage } from '@/types/messages';
 
-figma.showUI(__html__, { width: 400, height: 560 });
+figma.showUI(__html__, { width: 640, height: 500, themeColors: true });
 
 function postSelection() {
   const selectedNames = figma.currentPage.selection
@@ -22,6 +22,12 @@ figma.on('selectionchange', postSelection);
 figma.ui.onmessage = async (msg: UiToPluginMessage) => {
   if (msg.type === 'READY') {
     postSelection();
+    const theme = await figma.clientStorage.getAsync('documint.theme');
+    if (theme) figma.ui.postMessage({ type: 'THEME', theme } as PluginToUiMessage);
+  }
+
+  if (msg.type === 'SET_THEME') {
+    await figma.clientStorage.setAsync('documint.theme', msg.theme);
   }
 
   if (msg.type === 'CANCEL') {
