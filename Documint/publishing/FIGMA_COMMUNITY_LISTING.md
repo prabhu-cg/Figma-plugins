@@ -2,7 +2,7 @@
 
 Prepared 27/Dec/2026, version 1.0.0.
 
-**Status: not ready to submit yet.** Code checks pass, but steps 1–3 under "Before you submit" need Figma desktop.
+**Status: not ready to submit yet.** Code checks pass, but steps 2 and 3 under "Before you submit" need Figma desktop.
 
 ## Listing copy
 
@@ -58,6 +58,8 @@ The window images are browser renders of the built plugin UI with a sample selec
 
 ## Data and security answers
 
+For "Do you store any data read/derived from Figma's plugin API?", answer **Yes, locally**.
+
 - Network access: none (`"allowedDomains": ["none"]`).
 - Data collected or sent: none. No analytics, accounts or API keys.
 - Stored locally: the appearance choice (`figma.clientStorage`).
@@ -66,7 +68,7 @@ The window images are browser renders of the built plugin UI with a sample selec
 
 ## Before you submit
 
-1. **Get a plugin ID.** `manifest.json` has a placeholder (`design-to-doc-plugin`). In Figma desktop choose Plugins → Development → New plugin, then copy the generated `id` into `manifest.json`.
+1. **Plugin ID:** done, `1719065855899327634` is in `manifest.json`.
 2. **Test in Figma** (import `manifest.json` as a development plugin):
    - [ ] Component set with variant, boolean, text and instance-swap properties: all three types of spec
    - [ ] A lone component, and a placed instance
