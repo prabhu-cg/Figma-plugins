@@ -1,51 +1,41 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import type { GenerationOptions, PluginToUiMessage, UiToPluginMessage, ProgressStep } from '@/types/messages';
+import type { GenerationOptions, ThemeMode, PluginToUiMessage, UiToPluginMessage, ProgressStep } from '@/types/messages';
 import type { GenerationResult } from '@/types/messages';
-import type { DetectedPages } from '@/plugin/filter/page-detection';
 import { IdleScreen } from './components/IdleScreen';
 import { EmptyStateScreen } from './components/EmptyStateScreen';
 import { ErrorScreen } from './components/ErrorScreen';
-import {
-  containerStyle,
-  headerStyle,
-  headerTitleStyle,
-  headerIntroStyle,
-  colors,
-} from './styles';
+import { Sidebar } from './components/Sidebar';
+import { SettingsScreen } from './components/SettingsScreen';
+import { applyTheme } from './theme';
+import { containerStyle } from './styles';
+import { CONTENT_KEYS, PRESETS, defaultPicks, withPicks, type PresetId } from './presets';
 
-function downloadFile(result: GenerationResult, selectedNames?: string[]) {
+const DEFAULT_OPTIONS: GenerationOptions = {
+  includeAnatomy: true,
+  includeProps: true,
+  includeAccessibility: true,
+  includeHealth: true,
+  includeResize: false,
+  includeRedlines: false,
+  includeFoundations: false,
+  includeModes: false,
+  exportDataJson: false,
+};
+
+function handleResult(result: GenerationResult, selectedNames?: string[]) {
   const { exports: exp } = result;
 
-  console.log('downloadFile - exports received:', Object.keys(exp));
-  console.log('downloadFile - export contents:', {
-    hasMarkdown: !!exp.markdown,
-    hasFigmaPageId: !!exp.figmaPageId,
-  });
+  const baseFileName = selectedNames && selectedNames.length > 0 ? selectedNames[0] : 'design-system';
 
-  // Generate filename from selected component name or use default
-  let baseFileName = selectedNames && selectedNames.length > 0
-    ? selectedNames[0]
-    : 'design-system';
-
-  // Convert to uppercase for full-system exports
-  if (baseFileName === 'fulldesign') {
-    baseFileName = 'FULLDESIGN';
+  // Download raw data JSON if requested
+  if (exp.json) {
+    triggerDownload(exp.json, `${baseFileName}.json`, 'application/json');
   }
 
-  // Download markdown if available
-  if (exp.markdown) {
-    triggerDownload(exp.markdown, `${baseFileName}.md`, 'text/markdown');
-  }
-
-  // Navigate to Figma page if available
+  // Navigate to the generated Figma spec page
   if (exp.figmaPageId) {
-    parent.postMessage({
-      pluginMessage: {
-        type: 'NAVIGATE_TO_PAGE',
-        pageId: exp.figmaPageId
-      }
-    }, '*');
+    parent.postMessage({ pluginMessage: { type: 'NAVIGATE_TO_PAGE', pageId: exp.figmaPageId } }, '*');
   }
 }
 
@@ -58,20 +48,15 @@ function triggerDownload(content: string, fileName: string, mimeType: string) {
   link.style.display = 'none';
   document.body.appendChild(link);
   link.click();
-  // Delay removal and revocation to ensure download starts
   setTimeout(() => {
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
   }, 100);
 }
 
-type AppPhase = 'idle' | 'generating' | 'complete' | 'error';
-
 interface IdleState {
   phase: 'idle';
   selectionCount: number;
-  detectedPages?: DetectedPages;
-  selectedPages: Set<string>;
 }
 
 interface GeneratingState {
@@ -79,24 +64,39 @@ interface GeneratingState {
   selectionCount: number;
   step: ProgressStep;
   percent: number;
-  selectedPages: Set<string>;
 }
 
 interface ErrorState {
   phase: 'error';
   message: string;
-  selectedPages: Set<string>;
+  selectionCount: number;
 }
 
 type AppState = IdleState | GeneratingState | ErrorState;
 
 function App() {
-  const [state, setState] = React.useState<AppState>({ phase: 'idle', selectionCount: 0, selectedPages: new Set() });
-  const [options, setOptions] = React.useState<GenerationOptions>({
-    exportMarkdown: false,
-    exportFigmaPage: false,
-    markdownMode: 'selected',
-  });
+  const [state, setState] = React.useState<AppState>({ phase: 'idle', selectionCount: 0 });
+  const [settings, setSettings] = React.useState<GenerationOptions>(DEFAULT_OPTIONS);
+  // Each tab remembers its own section choices. Held here because the screen
+  // remounts while generating.
+  const [tab, setTab] = React.useState<PresetId>('overview');
+  const [picks, setPicks] = React.useState(defaultPicks);
+  const options = withPicks(settings, picks[tab]);
+  const [isSettings, setIsSettings] = React.useState(false);
+  const [theme, setTheme] = React.useState<ThemeMode>('system');
+  React.useEffect(() => applyTheme(theme), [theme]);
+  const changeTheme = (next: ThemeMode) => {
+    setTheme(next);
+    parent.postMessage({ pluginMessage: { type: 'SET_THEME', theme: next } }, '*');
+  };
+
+  const setOptions = (next: GenerationOptions) => {
+    setSettings(next);
+    setPicks((prev) => ({ ...prev, [tab]: CONTENT_KEYS.filter((key) => next[key]) }));
+  };
+  const resetTab = () => {
+    setPicks((prev) => ({ ...prev, [tab]: PRESETS.find((p) => p.id === tab)!.keys }));
+  };
   const lastSelectionRef = React.useRef(0);
   const selectedNamesRef = React.useRef<string[]>([]);
   const cancelledRef = React.useRef(false);
@@ -109,36 +109,19 @@ function App() {
       if (!msg) return;
 
       switch (msg.type) {
+        case 'THEME': {
+          setTheme(msg.theme);
+          break;
+        }
+
         case 'SELECTION_CHANGED': {
           lastSelectionRef.current = msg.count;
           if (msg.selectedNames) {
             selectedNamesRef.current = msg.selectedNames;
           }
           setState((prev) => {
-            if (prev.phase === 'idle') {
+            if (prev.phase === 'idle' || prev.phase === 'generating') {
               return { ...prev, selectionCount: msg.count };
-            }
-            if (prev.phase === 'generating') {
-              return { ...prev, selectionCount: msg.count };
-            }
-            return prev;
-          });
-          break;
-        }
-
-        case 'PAGES_DETECTED': {
-          console.log('UI: Received PAGES_DETECTED:', msg.detectedPages);
-          setState((prev) => {
-            if (prev.phase === 'idle') {
-              // Pre-select everything except examples — user can deselect what they don't want
-              const defaultSelected = new Set([
-                ...msg.detectedPages.foundations,
-                ...msg.detectedPages.core,
-                ...msg.detectedPages.icons,
-                ...msg.detectedPages.other,
-              ]);
-              console.log('UI: Default selected pages:', Array.from(defaultSelected));
-              return { ...prev, detectedPages: msg.detectedPages, selectedPages: defaultSelected };
             }
             return prev;
           });
@@ -146,21 +129,17 @@ function App() {
         }
 
         case 'PROGRESS': {
-          // Ignore progress updates after the user cancels
           if (cancelledRef.current) break;
-          setState((prev) => ({
+          setState({
             phase: 'generating',
             selectionCount: lastSelectionRef.current,
             step: msg.step,
             percent: msg.percent,
-            selectedPages: prev.selectedPages,
-            detectedPages: (prev as any).detectedPages,
-          }));
+          });
           break;
         }
 
         case 'COMPLETE': {
-          // If the user cancelled, swallow the result
           if (cancelledRef.current) {
             cancelledRef.current = false;
             break;
@@ -168,24 +147,13 @@ function App() {
           if (msg.selectedNames) {
             selectedNamesRef.current = msg.selectedNames;
           }
-          downloadFile(msg.result, selectedNamesRef.current);
-          // Reset immediately — no delay, file is already downloaded
-          setState((prev) => ({
-            phase: 'idle',
-            selectionCount: lastSelectionRef.current,
-            selectedPages: prev.selectedPages,
-            detectedPages: (prev as any).detectedPages,
-          }));
-          setOptions((prev) => ({
-            exportMarkdown: false,
-            exportFigmaPage: false,
-            markdownMode: prev.markdownMode,
-          }));
+          handleResult(msg.result, selectedNamesRef.current);
+          setState({ phase: 'idle', selectionCount: lastSelectionRef.current });
           break;
         }
 
         case 'ERROR': {
-          setState((prev) => ({ phase: 'error', message: msg.message, selectedPages: prev.selectedPages }));
+          setState({ phase: 'error', message: msg.message, selectionCount: lastSelectionRef.current });
           break;
         }
       }
@@ -197,109 +165,51 @@ function App() {
   };
 
   const handleGenerate = () => {
-    // Immediately show generating state for better UX feedback
-    const selectedPages = state.phase === 'idle' ? Array.from(state.selectedPages) : [];
-    const optionsToSend: GenerationOptions = {
-      ...options,
-      ...(options.markdownMode === 'full-system' && { selectedPages }),
-    };
-
     setState((prev) => ({
-      ...prev,
       phase: 'generating',
-      selectionCount: prev.phase === 'idle' ? prev.selectionCount : 0,
+      selectionCount: prev.selectionCount,
       step: 'EXTRACTING_STYLES' as ProgressStep,
       percent: 0,
     }));
-    sendMessage({ type: 'GENERATE', options: optionsToSend });
+    sendMessage({ type: 'GENERATE', options });
   };
 
   const handleReset = () => {
-    setState((prev) => ({
-      phase: 'idle',
-      selectionCount: lastSelectionRef.current,
-      selectedPages: prev.selectedPages,
-      detectedPages: (prev as any).detectedPages,
-    }));
-    setOptions((prev) => ({
-      exportMarkdown: false,
-      exportFigmaPage: false,
-      markdownMode: prev.markdownMode,
-    }));
-  };
-
-  const handlePageToggle = (pageName: string) => {
-    setState((prev) => {
-      if (prev.phase === 'idle') {
-        const newSelected = new Set(prev.selectedPages);
-        if (newSelected.has(pageName)) {
-          newSelected.delete(pageName);
-        } else {
-          newSelected.add(pageName);
-        }
-        return { ...prev, selectedPages: newSelected };
-      }
-      return prev;
-    });
+    setState({ phase: 'idle', selectionCount: lastSelectionRef.current });
   };
 
   const handleCancel = () => {
     cancelledRef.current = true;
     sendMessage({ type: 'CANCEL' });
-    setState((prev) => ({
-      phase: 'idle',
-      selectionCount: lastSelectionRef.current,
-      selectedPages: prev.selectedPages,
-      detectedPages: (prev as any).detectedPages,
-    }));
+    setState({ phase: 'idle', selectionCount: lastSelectionRef.current });
   };
 
-  const handleSetSelectedPages = (pages: Set<string>) => {
-    setState((prev) => {
-      if (prev.phase === 'idle') {
-        return { ...prev, selectedPages: pages };
-      }
-      return prev;
-    });
-  };
-
-  const selectionCount = state.phase === 'idle' ? state.selectionCount : state.phase === 'generating' ? state.selectionCount : 0;
+  const selectionCount = state.selectionCount;
 
   return (
-    <div style={{
-      ...containerStyle,
-      display: 'flex',
-      flexDirection: 'column',
-      height: '100vh',
-    }}>
-      <header style={headerStyle}>
-        <div style={{ flex: 1 }}>
-          <div style={headerTitleStyle}>Documint</div>
-          <div style={headerIntroStyle}>Extract and document your design system from multiple Figma frames in seconds</div>
-        </div>
-      </header>
+    <div style={{ ...containerStyle, flexDirection: 'row', height: '100vh' }}>
+      <Sidebar
+        tab={tab}
+        isSettings={isSettings}
+        disabled={state.phase === 'generating'}
+        onTabChange={(next) => { setTab(next); setIsSettings(false); }}
+        onSettings={() => setIsSettings(true)}
+      />
 
-      <div style={{
-        flex: 1,
-        overflow: 'hidden',
-        display: 'flex',
-        flexDirection: 'column',
-        minHeight: 0,
-      }}>
-        {state.phase === 'idle' && selectionCount === 0 && <EmptyStateScreen />}
+      <main style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', background: 'var(--bg)' }}>
+        {isSettings && <SettingsScreen options={options} onOptionsChange={setOptions} theme={theme} onThemeChange={changeTheme} />}
+        {!isSettings && state.phase === 'idle' && selectionCount === 0 && <EmptyStateScreen />}
 
-        {state.phase === 'idle' && selectionCount > 0 && (
+        {!isSettings && state.phase === 'idle' && selectionCount > 0 && (
           <IdleScreen
             selectionCount={selectionCount}
+            selectedNames={selectedNamesRef.current}
             options={options}
             onOptionsChange={setOptions}
+            tab={tab}
+            onReset={resetTab}
             onGenerate={handleGenerate}
             isMinting={false}
-            detectedPages={'detectedPages' in state ? state.detectedPages : undefined}
-            selectedPages={state.selectedPages}
-            onPageToggle={handlePageToggle}
-            onSetSelectedPages={handleSetSelectedPages}
-            onRequestPages={() => sendMessage({ type: 'REQUEST_PAGES' })}
           />
         )}
 
@@ -308,24 +218,24 @@ function App() {
             selectionCount={state.selectionCount}
             options={options}
             onOptionsChange={setOptions}
+            tab={tab}
+            onReset={resetTab}
             onGenerate={handleGenerate}
             isMinting={true}
             mintingStep={state.step}
             mintingPercent={state.percent}
             onCancel={handleCancel}
-            detectedPages={undefined}
-            selectedPages={state.selectedPages}
           />
         )}
 
-        {state.phase === 'error' && (
+        {!isSettings && state.phase === 'error' && (
           <ErrorScreen
             message={state.message}
-            selectionCount={(state as any).selectionCount || 0}
+            selectionCount={state.selectionCount}
             onRetry={handleReset}
           />
         )}
-      </div>
+      </main>
     </div>
   );
 }

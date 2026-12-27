@@ -1,7 +1,7 @@
 import type { RawVariable } from '@/types/raw';
 
-function buildCollectionMap(): Map<string, string> {
-  const collections = figma.variables.getLocalVariableCollections() as any[];
+async function buildCollectionMap(): Promise<Map<string, string>> {
+  const collections = (await figma.variables.getLocalVariableCollectionsAsync()) as any[];
   return new Map(collections.map((c: any) => [c.id as string, c.name as string]));
 }
 
@@ -17,15 +17,15 @@ function mapVariable(v: any, collections: Map<string, string>): RawVariable {
   };
 }
 
-export function extractColorVariables(): RawVariable[] {
-  const collections = buildCollectionMap();
-  const vars = figma.variables.getLocalVariables('COLOR') as any[];
+export async function extractColorVariables(): Promise<RawVariable[]> {
+  const collections = await buildCollectionMap();
+  const vars = (await figma.variables.getLocalVariablesAsync('COLOR')) as any[];
   return vars.map(v => mapVariable(v, collections));
 }
 
-export function extractSpacingVariables(): RawVariable[] {
-  const collections = buildCollectionMap();
-  const allFloats = figma.variables.getLocalVariables('FLOAT') as any[];
+export async function extractSpacingVariables(): Promise<RawVariable[]> {
+  const collections = await buildCollectionMap();
+  const allFloats = (await figma.variables.getLocalVariablesAsync('FLOAT')) as any[];
   return allFloats
     .filter((v: any) => {
       const lower = (v.name as string).toLowerCase();
@@ -40,9 +40,9 @@ export function extractSpacingVariables(): RawVariable[] {
     .map(v => mapVariable(v, collections));
 }
 
-export function extractBorderRadiusVariables(): RawVariable[] {
-  const collections = buildCollectionMap();
-  const allFloats = figma.variables.getLocalVariables('FLOAT') as any[];
+export async function extractBorderRadiusVariables(): Promise<RawVariable[]> {
+  const collections = await buildCollectionMap();
+  const allFloats = (await figma.variables.getLocalVariablesAsync('FLOAT')) as any[];
   return allFloats
     .filter((v: any) => {
       const lower = (v.name as string).toLowerCase();
@@ -55,9 +55,9 @@ export function extractBorderRadiusVariables(): RawVariable[] {
     .map(v => mapVariable(v, collections));
 }
 
-export function extractBorderWidthVariables(): RawVariable[] {
-  const collections = buildCollectionMap();
-  const allFloats = figma.variables.getLocalVariables('FLOAT') as any[];
+export async function extractBorderWidthVariables(): Promise<RawVariable[]> {
+  const collections = await buildCollectionMap();
+  const allFloats = (await figma.variables.getLocalVariablesAsync('FLOAT')) as any[];
   return allFloats
     .filter((v: any) => {
       const lower = (v.name as string).toLowerCase();

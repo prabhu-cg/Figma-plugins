@@ -10,6 +10,7 @@ import type {
   AssumptionNote,
   ExtractionContext,
 } from './types';
+import { inferAccessibilityRole, inferKeyboardInteraction, inferAriaAttributes, roleUsageGuidance } from '../inference/anatomy-mapper';
 
 // Parse naming convention: "Button/Primary/Small" → segments
 function parseComponentName(name: string): string[] {
@@ -27,8 +28,12 @@ function extractVariantGroups(componentProperties: Record<string, any>): Variant
         // Support both variantOptions (Figma API) and defaultValue (test/legacy)
         const values = prop.variantOptions || prop.defaultValue || [];
         if (Array.isArray(values) && values.length > 0) {
+          // `name` must exactly match the key Figma uses in a variant node's
+          // own `variantProperties` map (e.g. instance.variantProperties) so
+          // that variant lookups by property name actually resolve — do not
+          // reformat/capitalize it here.
           groups.push({
-            name: key.charAt(0).toUpperCase() + key.slice(1),
+            name: key,
             values: values,
           });
         }
@@ -40,23 +45,60 @@ function extractVariantGroups(componentProperties: Record<string, any>): Variant
   return groups;
 }
 
+// Pull the individual property values out of a variant node. Figma exposes
+// them already parsed on `variantProperties` ({ state: 'focused', size: 'lg' });
+// fall back to parsing the node name, which is either the variant `key=value,
+// key=value` form or a hierarchical `Button/Primary/Hover` path.
+function extractVariantTokens(v: any): string[] {
+  const tokens: string[] = [];
+
+  const vp = v?.variantProperties;
+  if (vp && typeof vp === 'object') {
+    for (const val of Object.values(vp)) {
+      if (typeof val === 'string' && val.trim()) tokens.push(val.trim());
+    }
+  }
+
+  const name: string = v?.name || '';
+  if (name.includes('=')) {
+    // "type=solid, size=lg, state=focused" → ['solid', 'lg', 'focused']
+    name.split(',').forEach((pair) => {
+      const val = pair.split('=')[1];
+      if (val && val.trim()) tokens.push(val.trim());
+    });
+  } else {
+    // Hierarchical "Button/Primary/Hover" → ['Button', 'Primary', 'Hover']
+    parseComponentName(name).forEach((part) => tokens.push(part));
+  }
+
+  return tokens;
+}
+
 // Infer states from variant names or predefined states
 function inferStates(variants: any[], componentName: string): ComponentState[] {
   const stateNames = new Set<string>();
+  // Keyed by the authored variant value (lowercased). Includes the common
+  // spellings designers actually use — e.g. both `focus` and `focused`,
+  // `active`/`pressed`, `selected` — so matching is by value, not by which
+  // property the value happens to live under.
   const predefinedStates: Record<string, string> = {
     default: 'Base appearance',
     hover: 'On pointer hover',
     focus: 'Keyboard focus state',
+    focused: 'Keyboard focus state',
     active: 'Pressed or selected state',
+    pressed: 'Pressed state',
+    selected: 'Selected state',
     disabled: 'Non-interactive state',
     loading: 'In-progress state',
+    error: 'Error state',
+    readonly: 'Read-only state',
   };
 
-  // Check variant names for state patterns
+  // Match each variant's property values against known state keywords.
   variants.forEach((v) => {
-    const nameParts = parseComponentName(v.name);
-    nameParts.forEach((part) => {
-      const lower = part.toLowerCase();
+    extractVariantTokens(v).forEach((token) => {
+      const lower = token.toLowerCase();
       if (predefinedStates[lower]) {
         stateNames.add(lower);
       }
@@ -76,11 +118,17 @@ function inferStates(variants: any[], componentName: string): ComponentState[] {
     }));
 }
 
-// Extract full physical component tree - all nested children recursively
-// For component sets, extract from first variant; for components, extract from children
+// Extract full physical component tree - all nested children recursively.
+// `children` may be the concatenated children of several variants (see the
+// call site for component sets), so de-duplication is by normalized part name
+// rather than node id: the same logical part (e.g. "Label") appears once per
+// variant with a different id, but should surface as a single anatomy entry.
+// Unioning across variants also captures parts that only exist in some
+// variants — e.g. an icon present only in the leading/trailing/icon-only
+// variants but absent from the default `icon=none` variant.
 function extractAnatomy(children: any[], isComponentSet: boolean = false): AnatomyPart[] {
   const anatomy: AnatomyPart[] = [];
-  const processedIds = new Set<string>();
+  const processedNames = new Set<string>();
 
   // Recursively extract all structural nodes from the physical tree
   function extractRecursively(nodes: any[], depth: number = 0): void {
@@ -89,25 +137,32 @@ function extractAnatomy(children: any[], isComponentSet: boolean = false): Anato
     const STRUCTURAL_TYPES = new Set(['FRAME', 'GROUP', 'INSTANCE', 'COMPONENT', 'TEXT', 'VECTOR', 'RECTANGLE', 'ELLIPSE', 'BUTTON']);
 
     nodes.forEach((node) => {
-      if (!node || !node.name || processedIds.has(node.id)) return;
+      if (!node || !node.name) return;
 
       // Skip variant instances (names contain =)
       if (node.name.includes('=')) return;
 
+      const nameKey = node.name.trim().toLowerCase();
+
       if (STRUCTURAL_TYPES.has(node.type)) {
-        processedIds.add(node.id);
+        if (!processedNames.has(nameKey)) {
+          processedNames.add(nameKey);
 
-        // Use explicit description if available, otherwise just the node name
-        const description = node.description?.trim() || '';
+          // Use explicit description if available, otherwise just the node name
+          const description = node.description?.trim() || '';
 
-        anatomy.push({
-          name: node.name,
-          description,
-          nodeId: node.id,
-          nodeType: node.type,
-        });
+          anatomy.push({
+            name: node.name,
+            description,
+            nodeId: node.id,
+            nodeType: node.type,
+            depth,
+          });
+        }
 
-        // Recursively extract nested children
+        // Recurse regardless of whether this node was newly added, so parts
+        // nested under an already-seen container (e.g. an icon inside a
+        // Container that a previous variant also contributed) are still found.
         if (node.children && Array.isArray(node.children)) {
           extractRecursively(node.children, depth + 1);
         }
@@ -237,25 +292,13 @@ function extractAccessibilityInfo(
   anatomy: AnatomyPart[]
 ): AccessibilityInfo {
   const stateNames = states.map((s) => s.name.toLowerCase());
-  const anatomyNames = anatomy.map((a) => a.name.toLowerCase());
 
-  // Determine accessibility role
-  const lower = component.name.toLowerCase();
-  let accessibilityRole = 'unknown';
-  if (lower.includes('button')) accessibilityRole = 'button';
-  else if (lower.includes('checkbox')) accessibilityRole = 'checkbox';
-  else if (lower.includes('input') || lower.includes('field')) accessibilityRole = 'input';
-
-  // Keyboard interaction description
-  const keyboardMap: Record<string, string> = {
-    button: 'Enter or Space to activate',
-    checkbox: 'Space to toggle',
-    radio: 'Arrow keys to select',
-    input: 'Type to enter; Tab to move focus',
-    unknown: 'Tab to focus component',
-  };
-
-  const interactionClarity = keyboardMap[accessibilityRole] || keyboardMap.unknown;
+  // Role, keyboard interaction, and ARIA attributes reuse the same
+  // name/state-based inference as the other generation pipeline so both
+  // stay in sync — see src/plugin/inference/anatomy-mapper.ts.
+  const role = inferAccessibilityRole(component.name || '');
+  const interactionClarity = inferKeyboardInteraction(role);
+  const ariaAttributes = inferAriaAttributes(role, states.map((s) => s.name));
 
   // Contrast observation
   let contrastObservation = 'Not verified';
@@ -269,6 +312,8 @@ function extractAccessibilityInfo(
   }
 
   return {
+    role,
+    ariaAttributes,
     contrast: contrastObservation,
     interactionClarity,
   };
@@ -385,106 +430,27 @@ function extractComponentSpecs(component: any, states: ComponentState[]): {
   return specs;
 }
 
-// Generate contextual usage guidelines based on component type
-function generateContextualUsageGuidelines(component: any, specs: any): { whenToUse: string[]; whenNotToUse: string[] } {
-  const componentName = (component.name || '').toLowerCase();
-  const hasTextElements = specs.textElements.length > 0;
-  const hasIcons = specs.icons.length > 0;
-  const hasMultipleStates = specs.supportedStates.length > 2;
-
-  const whenToUse: string[] = [];
-  const whenNotToUse: string[] = [];
-
-  // Menu-specific guidance
-  if (componentName.includes('menu')) {
-    whenToUse.push('Navigation menus and dropdown lists');
-    whenToUse.push('Action menus with predefined options');
-    if (hasTextElements) whenToUse.push(`Text labels within ${specs.textElements[0]?.maxChars || 50} character limit`);
-    if (hasIcons) whenToUse.push('Icon-based menu indicators');
-    whenToUse.push('Organizing related menu items');
-    whenToUse.push('Accessible keyboard navigation');
-
-    whenNotToUse.push('Primary page navigation');
-    whenNotToUse.push('Text exceeding character limits');
-    if (hasIcons) whenNotToUse.push('Resizing icons beyond specifications');
-    whenNotToUse.push('Deep menu nesting (>3 levels)');
-    whenNotToUse.push('Mixed styling or custom overrides');
-    whenNotToUse.push('Disabling without clear feedback');
-  }
-
-  // Button-specific guidance
-  if (componentName.includes('button')) {
-    whenToUse.push('User action triggers and submissions');
-    whenToUse.push('Form confirmations and workflows');
-    if (hasTextElements) whenToUse.push('Clear, action-oriented labels');
-    whenToUse.push('Primary calls-to-action');
-    whenToUse.push('Interactive state feedback');
-    whenToUse.push('Keyboard and mouse interactions');
-
-    whenNotToUse.push('Navigation (use links instead)');
-    whenNotToUse.push('Generic or ambiguous labels');
-    whenNotToUse.push('Disabled state without reason');
-    whenNotToUse.push('Combining multiple button styles');
-    whenNotToUse.push('Oversized or undersized buttons');
-    whenNotToUse.push('Removing state indicators');
-  }
-
-  // Input-specific guidance
-  if (componentName.includes('input') || componentName.includes('field')) {
-    whenToUse.push('User text input collection');
-    if (hasTextElements) whenToUse.push('Clear placeholder and label text');
-    whenToUse.push('Form data entry');
-    whenToUse.push('Search and filtering');
-    whenToUse.push('Error and validation states');
-    whenToUse.push('Focused user attention');
-
-    whenNotToUse.push('Display-only content');
-    whenNotToUse.push('Text beyond field width');
-    whenNotToUse.push('Hiding required indicators');
-    whenNotToUse.push('Removing error messages');
-    whenNotToUse.push('Disabled without context');
-    whenNotToUse.push('Custom validation overrides');
-  }
-
-  // Fallback for unrecognized components
-  if (whenToUse.length === 0) {
-    whenToUse.push('Follow component design specifications');
-    whenToUse.push('Maintain consistency across instances');
-    if (hasTextElements) whenToUse.push(`Adhere to text character limits`);
-    if (hasIcons) whenToUse.push('Use icons as specified');
-    if (specs.componentSize) whenToUse.push('Respect minimum component dimensions');
-    if (hasMultipleStates) whenToUse.push('Test all component state variations');
-  }
-
-  if (whenNotToUse.length === 0) {
-    whenNotToUse.push('Modify component structure');
-    whenNotToUse.push('Override specifications');
-    whenNotToUse.push('Detach instances');
-    whenNotToUse.push('Mix with other patterns');
-    whenNotToUse.push('Force incompatible content');
-    whenNotToUse.push('Bypass accessibility');
-  }
-
-  return { whenToUse, whenNotToUse };
-}
-
-// Analyze component structure and generate dynamic guidelines
+// Build usage guidance. The Dos/Don'ts are measured strictly from what was
+// actually extracted from the component (char limits, icon/component sizes,
+// spacing) — no fabricated per-type boilerplate. The when-to-use / when-not-to
+// -use lists are a separate, clearly-labelled tier: general principle-based
+// guidance keyed off the *confidently* inferred control role (roleUsageGuidance),
+// drawn from WAI-ARIA APG / Material / HIG. When the role is `unknown` the
+// role-based inference is not confident, so those lists stay empty and nothing
+// generic is shown (safeguard: gate on confident role detection).
 function buildDynamicUsageGuidelines(component: any, states: ComponentState[]): UsageGuidelines {
   const CHAR_LIMIT = 85;
   const specs = extractComponentSpecs(component, states);
-  const contextualGuidelines = generateContextualUsageGuidelines(component, specs);
-
-  const whenToUse: string[] = contextualGuidelines.whenToUse;
-  const whenNotToUse: string[] = contextualGuidelines.whenNotToUse;
   const dos: string[] = [];
   const donts: string[] = [];
 
-  // Add Dos based on component specs
   for (const textElem of specs.textElements) {
     dos.push(`Keep ${textElem.name} within ${textElem.maxChars} characters`);
+    donts.push(`Exceed ${textElem.maxChars} character limit on ${textElem.name}`);
   }
   for (const icon of specs.icons) {
-    dos.push(`Maintain ${icon.width}x${icon.height}px icon size`);
+    dos.push(`Maintain ${icon.width}x${icon.height}px size for ${icon.name}`);
+    donts.push(`Resize ${icon.name} beyond ${icon.width}x${icon.height}px`);
   }
   if (specs.componentSize) {
     dos.push(`Never resize below ${specs.componentSize.width}x${specs.componentSize.height}px`);
@@ -492,386 +458,19 @@ function buildDynamicUsageGuidelines(component: any, states: ComponentState[]): 
   if (specs.itemSpacing) {
     dos.push(`Maintain ${specs.itemSpacing}px spacing consistency`);
   }
-  dos.push('Test component across all states and variations');
-  dos.push('Use consistent spacing throughout implementation');
-  dos.push('Maintain alignment with design system');
-  dos.push('Test keyboard navigation thoroughly');
-  dos.push('Verify accessibility compliance');
-  dos.push('Test with screen readers');
 
-  // Add Donts based on component specs
-  for (const textElem of specs.textElements) {
-    donts.push(`Exceed ${textElem.maxChars} character limit`);
-  }
-  for (const icon of specs.icons) {
-    donts.push(`Resize icons beyond ${icon.width}x${icon.height}px`);
-  }
-  donts.push('Override internal component styling');
-  donts.push('Detach instances for modifications');
-  donts.push('Alter spacing values without approval');
-  donts.push('Bypass design system specifications');
-  donts.push('Mix component variants inconsistently');
-  donts.push('Ignore responsive behavior requirements');
+  // General, principle-based when-to-use guidance — only for a confidently
+  // detected role (never for `unknown`).
+  const role = inferAccessibilityRole(component.name || '');
+  const roleGuidance = role !== 'unknown' ? roleUsageGuidance(role) : null;
 
   return {
-    whenToUse: enforceCharLimit(whenToUse.slice(0, 6), CHAR_LIMIT),
-    whenNotToUse: enforceCharLimit(whenNotToUse.slice(0, 6), CHAR_LIMIT),
+    whenToUse: roleGuidance?.whenToUse || [],
+    whenNotToUse: roleGuidance?.whenNotToUse || [],
     dos: enforceCharLimit(dos.slice(0, 6), CHAR_LIMIT),
     donts: enforceCharLimit(donts.slice(0, 6), CHAR_LIMIT),
-  };
-}
-
-// Build usage guidelines - component-aware
-function buildUsageGuidelines(componentName: string, _states: ComponentState[]): UsageGuidelines {
-  const lower = componentName.toLowerCase();
-  const CHAR_LIMIT = 85;
-
-  // Button-specific guidelines
-  if (lower.includes('button') || lower.includes('btn')) {
-    if (lower.includes('primary') || lower.includes('main')) {
-      return {
-        whenToUse: enforceCharLimit([
-          'Primary call-to-action for main task completion',
-          'High-emphasis user actions that drive conversion',
-          'Form submissions and workflow confirmations',
-          'Critical user interactions requiring attention',
-          'Single primary action per page or section',
-          'Important navigation or state transitions',
-        ], CHAR_LIMIT),
-        whenNotToUse: enforceCharLimit([
-          'Secondary or tertiary actions in workflow',
-          'Non-critical interactions or optional tasks',
-          'Navigation between equally important pages',
-          'Cancel or dismiss actions (use secondary button)',
-          'Multiple competing calls-to-action',
-          'Disabled state for extended periods',
-        ], CHAR_LIMIT),
-        dos: enforceCharLimit([
-          'Use clear, action-oriented labels',
-          'Maintain adequate spacing from other buttons',
-          'Provide hover and active states',
-          'Test color contrast for accessibility',
-        ], CHAR_LIMIT),
-        donts: enforceCharLimit([
-          'Use generic labels like "Click here"',
-          'Disable without clear reason or feedback',
-          'Create multiple primary buttons per screen',
-          'Nest buttons inside other interactive elements',
-        ], CHAR_LIMIT),
-      };
-    }
-    if (lower.includes('secondary')) {
-      return {
-        whenToUse: enforceCharLimit([
-          'Supporting actions complementary to primary action',
-          'Alternative workflows alongside primary option',
-          'Save or draft actions',
-          'Optional but helpful operations',
-          'Navigation to related pages',
-          'Advanced or less common features',
-        ], CHAR_LIMIT),
-        whenNotToUse: enforceCharLimit([
-          'Primary call-to-action when emphasis required',
-          'When visual hierarchy demands prominence',
-          'Standalone buttons without primary context',
-          'Critical path actions (use primary instead)',
-          'Destructive actions (use danger button)',
-          'Repeated use creates visual confusion',
-        ], CHAR_LIMIT),
-        dos: enforceCharLimit([
-          'Pair with primary button in workflows',
-          'Keep labels concise and action-oriented',
-          'Ensure clear visual distinction from primary',
-          'Group secondary buttons logically',
-        ], CHAR_LIMIT),
-        donts: enforceCharLimit([
-          'Overuse secondary buttons in interface',
-          'Mix button styles inconsistently',
-          'Hide secondary button if not essential',
-          'Use same prominence as primary action',
-        ], CHAR_LIMIT),
-      };
-    }
-    return {
-      whenToUse: enforceCharLimit([
-        'User-initiated actions and interactions',
-        'Form submissions and data confirmation',
-        'Opening modals or drawers',
-        'Triggering workflows or processes',
-        'Toggling features on and off',
-        'Completing multi-step tasks',
-      ], CHAR_LIMIT),
-      whenNotToUse: enforceCharLimit([
-        'Navigation links (use Link component)',
-        'Passive content display or information',
-        'Purely visual elements without function',
-        'Page-level navigation (use navigation patterns)',
-        'Feedback messages (use notifications)',
-        'Container or layout purposes',
-      ], CHAR_LIMIT),
-      dos: enforceCharLimit([
-        'Label clearly with action verb',
-        'Provide appropriate size variants',
-        'Include loading state for async actions',
-        'Test keyboard accessibility',
-      ], CHAR_LIMIT),
-      donts: enforceCharLimit([
-        'Use ambiguous or passive labels',
-        'Combine multiple purposes in one button',
-        'Disable state without user feedback',
-        'Create single-use buttons',
-      ], CHAR_LIMIT),
-    };
-  }
-
-  // Input/Field guidelines
-  if (lower.includes('input') || lower.includes('field') || lower.includes('textarea')) {
-    return {
-      whenToUse: enforceCharLimit([
-        'Collecting structured user text input',
-        'Form data entry and validation',
-        'Search functionality within pages',
-        'Single-line or multi-line text input',
-        'Email, password, and URL collection',
-        'Providing helpful placeholder guidance',
-      ], CHAR_LIMIT),
-      whenNotToUse: enforceCharLimit([
-        'When read-only content display suffices',
-        'For large data sets or document editing',
-        'Non-text data collection (use specialized inputs)',
-        'Display-only information or labels',
-        'Unstructured content longer than form field',
-        'When predefined options available (use select)',
-      ], CHAR_LIMIT),
-      dos: enforceCharLimit([
-        'Provide clear, descriptive labels above input',
-        'Show error states and validation feedback',
-        'Include helper text for guidance',
-        'Use appropriate input type for content',
-        'Test with various input lengths',
-      ], CHAR_LIMIT),
-      donts: enforceCharLimit([
-        'Hide placeholder text as primary label',
-        'Disable error messaging or validation',
-        'Allow unlimited character input',
-        'Use placeholder for required field indicator',
-        'Apply inconsistent styling across forms',
-      ], CHAR_LIMIT),
-    };
-  }
-
-  // Checkbox guidelines
-  if (lower.includes('checkbox')) {
-    return {
-      whenToUse: enforceCharLimit([
-        'Multiple independent selection scenarios',
-        'Binary agreement or confirmation choices',
-        'Filtering or toggling multiple options',
-        'Opt-in/opt-out preference controls',
-        'License acceptance or terms confirmation',
-        'Feature enablement in settings',
-      ], CHAR_LIMIT),
-      whenNotToUse: enforceCharLimit([
-        'Single selection among options (use radio)',
-        'When toggle behavior is more appropriate',
-        'Mutually exclusive options (use radio)',
-        'Simple yes/no decision (use toggle)',
-        'Complex multi-selection (use select)',
-        'Hierarchical selection patterns',
-      ], CHAR_LIMIT),
-      dos: enforceCharLimit([
-        'Group related checkboxes logically',
-        'Maintain clear and consistent focus states',
-        'Label checkboxes with descriptive text',
-        'Ensure keyboard accessibility',
-        'Provide helper text if selection has impact',
-      ], CHAR_LIMIT),
-      donts: enforceCharLimit([
-        'Use for mutually exclusive options',
-        'Pre-check items unexpectedly or without reason',
-        'Hide checkboxes or make hidden by default',
-        'Create deeply nested checkbox hierarchies',
-        'Use without accompanying labels',
-      ], CHAR_LIMIT),
-    };
-  }
-
-  // Radio guidelines
-  if (lower.includes('radio')) {
-    return {
-      whenToUse: enforceCharLimit([
-        'Mutually exclusive selection from options',
-        'When exactly one choice must be made',
-        'Options are finite and limited (3-6 items)',
-        'All options should be visible',
-        'Visual comparison between choices matters',
-        'Default selection makes sense contextually',
-      ], CHAR_LIMIT),
-      whenNotToUse: enforceCharLimit([
-        'Multiple selection allowed (use checkbox)',
-        'Single on/off toggle (use toggle)',
-        'More than 5-6 options (use select dropdown)',
-        'Options need complex descriptions',
-        'Hierarchical selection patterns',
-        'Dependent or conditional options',
-      ], CHAR_LIMIT),
-      dos: enforceCharLimit([
-        'Organize in logical, scannable groups',
-        'Make default selection clear and obvious',
-        'Use descriptive labels for each option',
-        'Ensure sufficient spacing for touch targets',
-        'Test with assistive technology',
-      ], CHAR_LIMIT),
-      donts: enforceCharLimit([
-        'Mix radiobuttons with checkboxes',
-        'Hide option labels or make tiny',
-        'Pre-select option without user awareness',
-        'Create confusing default selections',
-        'Use for boolean yes/no (use toggle)',
-      ], CHAR_LIMIT),
-    };
-  }
-
-  // Modal/Dialog guidelines
-  if (lower.includes('modal') || lower.includes('dialog')) {
-    return {
-      whenToUse: enforceCharLimit([
-        'Focused user attention required',
-        'Critical confirmations before action',
-        'Important decision points in workflow',
-        'Interrupting user for essential information',
-        'Complex forms requiring isolation',
-        'Warning about destructive operations',
-      ], CHAR_LIMIT),
-      whenNotToUse: enforceCharLimit([
-        'Non-critical information display',
-        'Heavy content beyond scrollable viewport',
-        'Linear workflow steps (use wizard)',
-        'Frequently needed content (use page)',
-        'Secondary navigation or filters',
-        'Simple notifications (use toast)',
-      ], CHAR_LIMIT),
-      dos: enforceCharLimit([
-        'Provide clear escape mechanism',
-        'Trap focus appropriately within modal',
-        'Use descriptive titles and instructions',
-        'Keep content focused and concise',
-        'Test keyboard navigation thoroughly',
-      ], CHAR_LIMIT),
-      donts: enforceCharLimit([
-        'Stack multiple modals simultaneously',
-        'Auto-dismiss critical confirmation dialogs',
-        'Remove close button or escape option',
-        'Use for advertising or promotions',
-        'Overflow content beyond viewport without scroll',
-      ], CHAR_LIMIT),
-    };
-  }
-
-  // Card guidelines
-  if (lower.includes('card') || lower.includes('tile')) {
-    return {
-      whenToUse: enforceCharLimit([
-        'Grouping related content into sections',
-        'Repeating content items in lists or grids',
-        'Summarizing information at a glance',
-        'Creating interactive content containers',
-        'Establishing visual hierarchy and organization',
-        'Enabling card-specific actions on content',
-      ], CHAR_LIMIT),
-      whenNotToUse: enforceCharLimit([
-        'Defining page structure (use layout)',
-        'Purely decorative purposes',
-        'Single non-grouped content item',
-        'Content requiring full-width display',
-        'Large data tables or complex layouts',
-        'Page-level separation needs (use sections)',
-      ], CHAR_LIMIT),
-      dos: enforceCharLimit([
-        'Maintain consistent spacing and sizing',
-        'Use for easily scannable content',
-        'Provide clear action targets on cards',
-        'Ensure accessible focus states',
-        'Test card layouts at different screen sizes',
-      ], CHAR_LIMIT),
-      donts: enforceCharLimit([
-        'Nest cards deeply or recursively',
-        'Override card styling inconsistently',
-        'Create one-off card designs per use case',
-        'Make cards wider than readability allows',
-        'Hide important information on hover alone',
-      ], CHAR_LIMIT),
-    };
-  }
-
-  // Menu Item guidelines
-  if (lower.includes('menu') && lower.includes('item')) {
-    return {
-      whenToUse: enforceCharLimit([
-        'Navigation menus and dropdown lists',
-        'Action menus with multiple options',
-        'Context menus for user interactions',
-        'Organizing related navigation items',
-        'Providing shortcuts to common tasks',
-        'Creating accessible menu hierarchies',
-      ], CHAR_LIMIT),
-      whenNotToUse: enforceCharLimit([
-        'Standalone button actions (use button)',
-        'Primary page navigation (use nav)',
-        'Single option selections (use button)',
-        'Complex hierarchies beyond 3 levels',
-        'When all options should be visible',
-        'Mobile-optimized interfaces',
-      ], CHAR_LIMIT),
-      dos: enforceCharLimit([
-        'Keep labels concise and action-oriented',
-        'Provide clear hover and active states',
-        'Ensure keyboard navigation support',
-        'Test with screen readers for accessibility',
-        'Group related items logically',
-        'Include icons for visual recognition',
-      ], CHAR_LIMIT),
-      donts: enforceCharLimit([
-        'Disable menu items without clear reason',
-        'Create deeply nested menu structures',
-        'Hide menu items without explanation',
-        'Use generic labels like "More" or "Options"',
-        'Override menu styling inconsistently',
-        'Include both icons and badges excessively',
-      ], CHAR_LIMIT),
-    };
-  }
-
-  // Default fallback with expanded guidelines
-  return {
-    whenToUse: enforceCharLimit([
-      'Follow design system specifications for this component',
-      'Maintain visual and functional consistency across product',
-      'Implement in accordance with established patterns',
-      'Apply component in its intended use case context',
-      'Test component across different screen sizes',
-      'Ensure accessibility compliance with WCAG 2.1 standards',
-    ], CHAR_LIMIT),
-    whenNotToUse: enforceCharLimit([
-      'Do not force component into unintended contexts',
-      'Do not override component properties unnecessarily',
-      'Avoid creating one-off design variations',
-      'Do not sacrifice accessibility for visual design',
-      'Avoid using component in ways contradicting documentation',
-      'Do not detach instances to make local modifications',
-    ], CHAR_LIMIT),
-    dos: enforceCharLimit([
-      'Follow design system conventions consistently',
-      'Document custom usage patterns if required',
-      'Test for accessibility and responsiveness',
-      'Collaborate with design system maintainers',
-    ], CHAR_LIMIT),
-    donts: enforceCharLimit([
-      'Deviate from established patterns',
-      'Create duplicate components for similar use cases',
-      'Ignore component constraints and limitations',
-      'Mix styles and behaviors inconsistently',
-    ], CHAR_LIMIT),
+    guidanceRole: roleGuidance ? role : undefined,
+    guidanceSources: roleGuidance?.sources,
   };
 }
 
@@ -1030,11 +629,14 @@ export function extractComponentDocumentation(
   // For component sets, extract layout properties from first variant instead of wrapper
   const layoutPropertiesSource = isComponentSet && variants.length > 0 ? variants[0] : component;
 
-  // Extract anatomy: for component sets, use first variant's children; for components, use component.children
+  // Extract anatomy: for component sets, union the children of ALL variants so
+  // parts that only appear in some variants (e.g. an icon present only in the
+  // leading/trailing/icon-only variants) are still captured; extractAnatomy
+  // de-dupes by part name. For a single component, use its own children.
   const anatomySource = isComponentSet && variants.length > 0
-    ? (variants[0].children || [])
+    ? variants.flatMap((v: any) => v.children || [])
     : (component.children || []);
-  const anatomy = extractAnatomy(anatomySource, false);
+  const anatomy = extractAnatomy(anatomySource, isComponentSet);
   const states = inferStates(variants, component.name);
 
   // Generate all variant combinations from groups
@@ -1045,6 +647,7 @@ export function extractComponentDocumentation(
   const pageName = component.pageName || context.componentIdToPageName?.[component.id];
 
   return {
+    id: component.id,
     name: component.name,
     description,
     pageName,

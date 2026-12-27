@@ -35,13 +35,16 @@ const makeFigmaText = () => ({
 });
 
 const figmaMock = {
-  getLocalPaintStyles: jest.fn(() => []),
-  getLocalTextStyles: jest.fn(() => []),
-  getLocalEffectStyles: jest.fn(() => []),
-  getLocalGridStyles: jest.fn(() => []),
+  getLocalPaintStylesAsync: jest.fn(async () => []),
+  getLocalTextStylesAsync: jest.fn(async () => []),
+  getLocalEffectStylesAsync: jest.fn(async () => []),
+  getLocalGridStylesAsync: jest.fn(async () => []),
+  getStyleByIdAsync: jest.fn(async () => null),
+  getNodeByIdAsync: jest.fn(async () => null),
   variables: {
-    getLocalVariableCollections: jest.fn(() => []),
-    getLocalVariables: jest.fn(() => []),
+    getVariableByIdAsync: jest.fn(async () => null),
+    getLocalVariableCollectionsAsync: jest.fn(async () => []),
+    getLocalVariablesAsync: jest.fn(async () => []),
   },
   currentPage: {
     name: 'Page 1',

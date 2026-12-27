@@ -1,0 +1,13 @@
+# Dependencies
+node_modules/
+
+# Local Claude Code state (incl. stale worktrees)
+.claude/
+
+# OS / editor
+.DS_Store
+*.log
+
+# Optional: build output is committed (manifest.json references dist/)
+# Remove the next line to stop tracking the build.
+# dist/

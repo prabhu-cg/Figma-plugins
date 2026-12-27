@@ -1,15 +1,13 @@
 import type { FoundationsSchema } from '@/types/schemas';
 import { validateSelection, createErrorResult } from './validator';
 import { extractComponentDocumentation } from './extractor';
-import { generateMarkdown } from './generators/markdown-generator';
-import { separateIconsFromComponents } from './generators/icon-utils';
 import type { ComponentDocumentation, DocumentationResult, ExtractionContext } from './types';
 
 export async function generateComponentDocumentation(
   selection: readonly any[],
-  options: { exportMarkdown?: boolean; markdownMode?: 'selected' | 'current-page' | 'full-system' } = {},
+  _options: Record<string, any> = {},
   context: ExtractionContext = { components: [], variantsByComponentId: {} },
-  foundations?: FoundationsSchema
+  _foundations?: FoundationsSchema
 ): Promise<DocumentationResult> {
   // Validate selection
   const validation = validateSelection(selection);
@@ -22,8 +20,6 @@ export async function generateComponentDocumentation(
     (node: any) => node.type === 'COMPONENT' || node.type === 'COMPONENT_SET'
   );
 
-  console.log(`generateComponentDocumentation - selection size: ${selection.length}, validComponents: ${validComponents.length}`);
-  console.log(`generateComponentDocumentation - validComponents names:`, validComponents.slice(0, 5).map((c: any) => c.name));
 
   // Extract component documentation with actual variant counts
   const componentsData: ComponentDocumentation[] = [];
@@ -36,26 +32,6 @@ export async function generateComponentDocumentation(
     componentsData.push(documentation);
     // Store actual variant count from Figma
     variantCounts[component.id] = variants.length;
-  }
-
-  // Generate exports
-  const exports: Record<string, string> = {};
-
-  if (options.exportMarkdown !== false) {
-    // Only include foundations for full-system markdown
-    const includeFoundations = options.markdownMode === 'full-system';
-
-    // Separate icons from regular components for full-system mode
-    let componentsToRender = componentsData;
-    let iconLibraryData = undefined;
-
-    if (includeFoundations) {
-      const { regularComponents, iconLibrary } = separateIconsFromComponents(componentsData);
-      componentsToRender = regularComponents;
-      iconLibraryData = iconLibrary || undefined;
-    }
-
-    exports.markdown = generateMarkdown(componentsToRender, foundations, includeFoundations, iconLibraryData);
   }
 
   // Build UI metadata with actual variant counts
@@ -77,7 +53,6 @@ export async function generateComponentDocumentation(
   return {
     valid: true,
     components: componentsData,
-    markdown: exports.markdown,
     ui: {
       components: uiComponents,
     },

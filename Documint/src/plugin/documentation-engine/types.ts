@@ -10,6 +10,10 @@ export interface AnatomyPart {
   description: string;
   nodeId?: string;
   nodeType?: string;
+  // Nesting depth in the component tree: 0 = direct child (top-level part),
+  // 1 = child of a top-level part, etc. Used to indent the anatomy list and
+  // to annotate only top-level parts on the diagram.
+  depth?: number;
 }
 
 export interface VariantGroup {
@@ -29,6 +33,8 @@ export interface TokenBinding {
 }
 
 export interface AccessibilityInfo {
+  role?: string;
+  ariaAttributes?: string[];
   contrast?: string;
   interactionClarity: string;
 }
@@ -90,6 +96,11 @@ export interface UsageGuidelines {
   whenNotToUse: string[];
   dos: string[];
   donts: string[];
+  // Provenance for the when-to-use guidance. Set only when that guidance is
+  // the general, principle-based kind (see roleUsageGuidance) so the renderer
+  // can label it as general rather than component-specific measured fact.
+  guidanceRole?: string;
+  guidanceSources?: string;
 }
 
 export interface AssumptionNote {
@@ -110,6 +121,7 @@ export interface InteractionBehavior {
 }
 
 export interface ComponentDocumentation {
+  id: string;
   name: string;
   description: string;
   pageName?: string;

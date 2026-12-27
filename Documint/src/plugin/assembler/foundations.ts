@@ -258,7 +258,7 @@ export function assembleFoundations(raw: RawExtractionResult): FoundationsSchema
     });
 
   const grids: GridToken[] = raw.gridStyles.flatMap((s: RawGridStyle) => {
-    const grid = (s.grids as any[])[0];
+    const grid = Array.isArray(s.grids) ? s.grids[0] : undefined;
     if (!grid) return [];
     return [buildGridToken(s.name, grid.pattern ?? 'COLUMNS', grid.count ?? 12, grid.gutterSize ?? 0, grid.offset ?? 0, grid.sectionSize ?? 0)];
   });

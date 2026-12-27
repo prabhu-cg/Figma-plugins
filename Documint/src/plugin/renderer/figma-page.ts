@@ -1,16 +1,42 @@
+import { variableById, localCollections, preloadLookups } from '../figma-lookup';
 import {
   createDocHeader,
   createDocSection,
   createPropertyGrid,
   createPropertyCards,
+  createTokenChip,
+  formatSpecValue,
+  createPropsTable,
   createFrame,
   createText,
+  createDivider,
   loadFont,
   DESIGN,
+  specIconForLabel,
 } from './figma-primitives';
+import { renderAnatomy, renderLayoutTable, countParts } from './anatomy';
+import { closestVariant } from './variants';
+import { farRightPosition, type Box } from './geometry';
+import {
+  renderHealthSection,
+  renderChangesSection,
+  renderResizeSection,
+  renderContrastSection,
+  auditContrastSet,
+  renderRedlineSection,
+  buildSnapshot,
+  loadSnapshot,
+  saveSnapshot,
+} from './figma-insights';
+import { inferAnatomyRole, possibleAriaAttributes } from '../inference/anatomy-mapper';
 
-const DOC_WIDTH = 720;
-const DOC_PADDING = DESIGN.spacing.xl;
+const DOC_MIN_WIDTH = 960;
+const DOC_MAX_WIDTH = 1440;
+const DOC_PADDING = 48;
+
+// Cap for the anatomy DIAGRAM only — a leader-line callout diagram can't stay
+// legible past ~20 numbered badges, so beyond this the diagram annotates the
+// first N parts and points readers to the full list. The list itself is NOT
 
 // ── Utilities ─────────────────────────────────────────────────────────────────
 
@@ -32,6 +58,127 @@ function rgbToHex(r: number, g: number, b: number): string {
     .toUpperCase();
 }
 
+// ── Doc theming ───────────────────────────────────────────────────────────────
+// The spec's accent (header bar, kicker, pills, badges) reads from the shared
+// DESIGN.colors.primary/secondary tokens. By default these are the built-in
+// brand palette; with `themeFromDesignSystem` on, the primary is derived from
+// the file's own color tokens so the doc matches the design system it documents.
+
+const BRAND_PRIMARY = { r: 0.7804, g: 0.2706, b: 0.0157 }; // #C74504
+const BRAND_SECONDARY = { r: 1, g: 0.9804, b: 0.9373 };    // #FFFAEF
+
+function hexToRgb01(hex: string): { r: number; g: number; b: number } | null {
+  if (!hex) return null;
+  let h = hex.trim().replace(/^#/, '');
+  if (h.length === 3) h = h.split('').map((c) => c + c).join('');
+  if (!/^[0-9a-fA-F]{6}$/.test(h)) return null;
+  const int = parseInt(h, 16);
+  return { r: ((int >> 16) & 255) / 255, g: ((int >> 8) & 255) / 255, b: (int & 255) / 255 };
+}
+
+function tintTowardWhite(c: { r: number; g: number; b: number }, amt: number) {
+  return { r: c.r + (1 - c.r) * amt, g: c.g + (1 - c.g) * amt, b: c.b + (1 - c.b) * amt };
+}
+
+// Pick an accent color from the file's foundation color tokens. Prefers a token
+// named like primary/brand/accent; otherwise the most saturated usable color
+// (not near-white/black, has some chroma). Returns null when nothing suitable.
+function deriveAccentFromFoundations(foundations: any): { r: number; g: number; b: number } | null {
+  const colors = foundations?.colors;
+  if (!Array.isArray(colors) || colors.length === 0) return null;
+
+  const items = colors
+    .map((t: any) => {
+      const rgb = hexToRgb01(t?.value?.hex || '');
+      if (!rgb) return null;
+      return { rgb, name: `${t?.tokenName || ''} ${t?.label || ''}`.toLowerCase() };
+    })
+    .filter(Boolean) as Array<{ rgb: { r: number; g: number; b: number }; name: string }>;
+  if (items.length === 0) return null;
+
+  const chroma = (c: { r: number; g: number; b: number }) => Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b);
+  const lightness = (c: { r: number; g: number; b: number }) => (Math.max(c.r, c.g, c.b) + Math.min(c.r, c.g, c.b)) / 2;
+
+  const usable = items.filter((it) => {
+    const l = lightness(it.rgb);
+    return l > 0.12 && l < 0.9 && chroma(it.rgb) > 0.15;
+  });
+  const pool = usable.length ? usable : items;
+
+  const named = pool.find((it) => /primary|brand|accent|cta|action/.test(it.name));
+  if (named) return named.rgb;
+
+  return pool.reduce((best, it) => (chroma(it.rgb) > chroma(best.rgb) ? it : best), pool[0]).rgb;
+}
+
+const colorChroma = (c: { r: number; g: number; b: number }) => Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b);
+const colorLightness = (c: { r: number; g: number; b: number }) => (Math.max(c.r, c.g, c.b) + Math.min(c.r, c.g, c.b)) / 2;
+const isVividColor = (c: { r: number; g: number; b: number }) =>
+  colorLightness(c) > 0.12 && colorLightness(c) < 0.9 && colorChroma(c) > 0.18;
+
+// Sample the most prominent accent color from the documented component's own
+// SOLID fills. This works even when the file's color tokens come from a remote
+// library (so local foundations are empty) — the component still carries its
+// real brand colors. Picks the vivid color that covers the most fill area.
+function deriveAccentFromComponent(selectedNode: any): { r: number; g: number; b: number } | null {
+  if (!selectedNode) return null;
+
+  const tally: Array<{ c: { r: number; g: number; b: number }; area: number }> = [];
+  const budget = { n: 600 };
+
+  const visit = (node: any): void => {
+    if (!node || budget.n <= 0) return;
+    budget.n--;
+    const fills = safeGet(() => node.fills);
+    if (Array.isArray(fills)) {
+      const w = safeGet(() => node.width);
+      const h = safeGet(() => node.height);
+      const area = typeof w === 'number' && typeof h === 'number' ? Math.max(1, w * h) : 1;
+      for (const f of fills as any[]) {
+        if (f && f.type === 'SOLID' && f.visible !== false && f.color && isVividColor(f.color)) {
+          const c = { r: f.color.r, g: f.color.g, b: f.color.b };
+          const existing = tally.find((t) => Math.abs(t.c.r - c.r) < 0.02 && Math.abs(t.c.g - c.g) < 0.02 && Math.abs(t.c.b - c.b) < 0.02);
+          if (existing) existing.area += area;
+          else tally.push({ c, area });
+        }
+      }
+    }
+    const children = safeGet(() => node.children);
+    if (Array.isArray(children)) {
+      for (const child of children as any[]) {
+        if (budget.n <= 0) break;
+        visit(child);
+      }
+    }
+  };
+
+  visit(selectedNode);
+  if (tally.length === 0) return null;
+  // Prefer the vivid color with the largest total fill area; break ties by chroma.
+  return tally.sort((a, b) => (b.area - a.area) || (colorChroma(b.c) - colorChroma(a.c)))[0].c;
+}
+
+function applyDocTheme(foundations: any, selectedNode: any, useDesignSystem: boolean): boolean {
+  let matched = false;
+  let primary = BRAND_PRIMARY;
+  let secondary = BRAND_SECONDARY;
+
+  if (useDesignSystem) {
+    // Component fills first (reflect the documented component's real colors,
+    // and survive library-based files); then the file's own foundation tokens.
+    const derived = deriveAccentFromComponent(selectedNode) || deriveAccentFromFoundations(foundations);
+    if (derived) {
+      primary = derived;
+      secondary = tintTowardWhite(derived, 0.92); // light wash of the accent
+      matched = true;
+    }
+  }
+
+  DESIGN.colors.primary = primary;
+  DESIGN.colors.secondary = secondary;
+  return matched;
+}
+
 // Resolve fill variable name from boundVariables (returns null if not bound)
 function getFillVariableName(node: any, fillIndex: number): string | null {
   try {
@@ -43,7 +190,7 @@ function getFillVariableName(node: any, fillIndex: number): string | null {
     if (!binding) return null;
     const id = (binding as any).id;
     if (!id) return null;
-    const variable = figma.variables.getVariableById(id);
+    const variable = variableById(id);
     return variable ? variable.name : null;
   } catch (_) {
     return null;
@@ -61,7 +208,7 @@ function getStrokeVariableName(node: any, strokeIndex: number): string | null {
     if (!binding) return null;
     const id = (binding as any).id;
     if (!id) return null;
-    const variable = figma.variables.getVariableById(id);
+    const variable = variableById(id);
     return variable ? variable.name : null;
   } catch (_) {
     return null;
@@ -218,17 +365,29 @@ function extractNodeSpecs(node: any): NodeSpecs {
     });
   }
 
-  // Corner radius
+  // Corner radius — name each corner explicitly instead of using arrow
+  // glyphs, so the direction of every value is unambiguous.
   const cr = safeGet(() => node.cornerRadius);
   if (cr !== undefined && typeof cr === 'number' && cr > 0) {
-    appearance.push({ label: 'Corner radius', value: `${cr}px` });
+    appearance.push({ label: 'Corner radius', value: `All corners: ${cr}px` });
   } else {
     const tl = (safeGet(() => node.topLeftRadius) as number) ?? 0;
     const tr = (safeGet(() => node.topRightRadius) as number) ?? 0;
     const brc = (safeGet(() => node.bottomRightRadius) as number) ?? 0;
     const bl = (safeGet(() => node.bottomLeftRadius) as number) ?? 0;
-    if (tl + tr + brc + bl > 0) {
-      appearance.push({ label: 'Corner radius', value: `↖${tl}  ↗${tr}  ↘${brc}  ↙${bl}` });
+    const corners = [
+      { name: 'Top-left', v: tl },
+      { name: 'Top-right', v: tr },
+      { name: 'Bottom-right', v: brc },
+      { name: 'Bottom-left', v: bl },
+    ].filter((c) => c.v > 0);
+    if (corners.length > 0) {
+      // Collapse to one line when every rounded corner shares the same value.
+      const allEqual = corners.length === 4 && corners.every((c) => c.v === corners[0].v);
+      const value = allEqual
+        ? `All corners: ${corners[0].v}px`
+        : corners.map((c) => `${c.name}: ${c.v}px`).join('\n');
+      appearance.push({ label: 'Corner radius', value });
     }
   }
 
@@ -295,37 +454,16 @@ function extractNodeSpecs(node: any): NodeSpecs {
   return { position, autoLayout, appearance, typography };
 }
 
-// ── Extract node specs with Figma-style labels ────────────────────────────────
-
-function extractNodeSpecsWithIcons(node: any): NodeSpecs {
-  const specs = extractNodeSpecs(node);
-
-  // Use Figma-style descriptive labels instead of Unicode icons
-  // These match the terminology Figma uses in their UI
-  const labelMap: Record<string, string> = {
-    'Direction': 'DIRECTION',
-    'Wrap': 'WRAP',
-    'Primary axis align': 'PRIMARY AXIS ALIGN',
-    'Counter axis align': 'COUNTER AXIS ALIGN',
-    'Gap': 'GAP',
-    'Row gap': 'ROW GAP',
-    'Padding': 'PADDING',
-    'Clip content': 'CLIP',
-    'Width': 'WIDTH',
-    'Height': 'HEIGHT',
-  };
-
-  specs.autoLayout = specs.autoLayout.map(spec => ({
-    ...spec,
-    label: labelMap[spec.label] || spec.label,
-  }));
-
-  return specs;
-}
-
 // ── Component property definitions (all types) ────────────────────────────────
 
-interface CompPropDef { label: string; value: string; kind: string; }
+interface CompPropDef {
+  key: string;        // raw property key (incl. #id suffix) — required by instance.setProperties()
+  label: string;
+  value: string;
+  kind: string;
+  values?: string[];  // possible values, for props that can be visually diffed (Variant/Boolean)
+  defaultValue?: string;
+}
 
 function extractAllComponentProperties(node: any): CompPropDef[] {
   const props: CompPropDef[] = [];
@@ -339,23 +477,149 @@ function extractAllComponentProperties(node: any): CompPropDef[] {
 
       if (kind === 'VARIANT') {
         const values: string[] = def.variantOptions || [];
-        props.push({ label: cleanKey, value: values.join('  ·  ') || '—', kind: 'Variant' });
+        props.push({ key, label: cleanKey, value: values.join('  ·  ') || '—', kind: 'Variant', values, defaultValue: def.defaultValue !== undefined ? String(def.defaultValue) : values[0] });
       } else if (kind === 'BOOLEAN') {
         const defaultVal = def.defaultValue !== undefined ? (def.defaultValue ? 'true' : 'false') : '—';
-        props.push({ label: cleanKey, value: defaultVal, kind: 'Boolean' });
+        props.push({ key, label: cleanKey, value: defaultVal, kind: 'Boolean', values: ['true', 'false'], defaultValue: defaultVal });
       } else if (kind === 'TEXT') {
         const val = def.defaultValue !== undefined ? String(def.defaultValue) : '—';
-        props.push({ label: cleanKey, value: val || '(empty)', kind: 'Text' });
+        props.push({ key, label: cleanKey, value: val || '(empty)', kind: 'Text', defaultValue: val || '(empty)' });
       } else if (kind === 'INSTANCE_SWAP') {
         const preferred: any[] = def.preferredValues || [];
         const val = preferred.length > 0
           ? preferred.map((p: any) => p.key || p.name || '—').join(', ')
           : '—';
-        props.push({ label: cleanKey, value: val, kind: 'Instance' });
+        props.push({ key, label: cleanKey, value: val, kind: 'Instance' });
       }
     }
   } catch (_) {}
   return props;
+}
+
+// ── Property exhibits ────────────────────────────────────────────────────────
+//
+// For each variant option / boolean toggle: render the component with only that
+// property changed, and list exactly what differs from the default — layer
+// shown/hidden, fill, size, text — then outline the affected layers on the art.
+
+const MAX_OPTIONS = 8;
+
+/** An instance showing one option of a variant property. */
+function optionInstance(defsSource: any, specSource: any, key: string, value: string): { instance: any; alsoChanged: string[] } | null {
+  const variants = (Array.from(safeGet(() => defsSource.children) || []) as any[])
+    .filter((c) => c.type === 'COMPONENT');
+  const base = (safeGet(() => specSource.variantProperties) || {}) as Record<string, string>;
+  const match = closestVariant(variants, base, key, value);
+  if (!match) return null;
+  try {
+    return { instance: match.variant.createInstance(), alsoChanged: match.alsoChanged };
+  } catch (_) {
+    return null;
+  }
+}
+
+/** Sizes are the one property whose names (sm, md) say nothing without numbers. */
+function optionHeights(defsSource: any, specSource: any, key: string, options: string[]): string[] | null {
+  const heights: string[] = [];
+  for (const value of options) {
+    const option = optionInstance(defsSource, specSource, key, value);
+    if (!option) return null;
+    heights.push(`${Math.round(option.instance.height)}px`);
+    option.instance.remove();
+  }
+  return heights;
+}
+
+async function renderPropsSection(
+  docContainer: FrameNode,
+  defsSource: any,
+  specSource: any,
+  sectionWidth: number
+): Promise<void> {
+  const allProps = extractAllComponentProperties(defsSource);
+  if (allProps.length === 0) return;
+
+  const section = await createDocSection(docContainer, 'Properties', sectionWidth);
+  await createPropsTable(section, allProps.map((p) => {
+    if (p.kind === 'Text') return { name: p.label, options: 'Any text' };
+    if (p.kind === 'Instance') return { name: p.label, options: 'Any component' };
+    const values = p.kind === 'Boolean' ? ['true', 'false'] : (p.values || []);
+    const heights = p.kind === 'Variant' && /size/i.test(p.label)
+      ? optionHeights(defsSource, specSource, p.key, values)
+      : null;
+    const options = values.map((v, i) => {
+      const name = p.kind === 'Boolean' ? (v === 'true' ? 'On' : 'Off') : v;
+      const height = heights ? ` ${heights[i]}` : '';
+      return `${name}${height}${v === p.defaultValue ? ' (default)' : ''}`;
+    });
+    return { name: p.label, options: options.join('  ·  ') };
+  }));
+}
+
+/** Each variant property: its options side by side, changed from the default. */
+async function renderVariantsSection(
+  docContainer: FrameNode,
+  defsSource: any,
+  specSource: any,
+  sectionWidth: number
+): Promise<void> {
+  const props = extractAllComponentProperties(defsSource)
+    .filter((p) => p.kind === 'Variant' && (p.values?.length || 0) >= 2);
+  if (props.length === 0 || typeof specSource?.createInstance !== 'function') return;
+
+  const section = await createDocSection(docContainer, 'Variants', sectionWidth);
+  const GAP = DESIGN.spacing.lg;
+
+  for (const prop of props) {
+    const block = createFrame(section, `Variant: ${prop.label}`, { autoLayout: true, layoutMode: 'VERTICAL', spacing: DESIGN.spacing.md });
+    block.layoutSizingHorizontal = 'FILL';
+    createText(block, prop.label, {
+      fontSize: DESIGN.typography.sizes.lg,
+      fontWeight: DESIGN.typography.weights.semibold,
+      color: DESIGN.colors.text,
+    }).textAutoResize = 'WIDTH_AND_HEIGHT';
+
+    const made: Array<{ value: string; instance: any; alsoChanged: string[] }> = [];
+    (prop.values || []).slice(0, MAX_OPTIONS).forEach((value) => {
+      const option = optionInstance(defsSource, specSource, prop.key, value);
+      if (option) made.push({ value, ...option });
+    });
+    if (made.length === 0) { block.remove(); continue; }
+
+    // Columns and one shared scale, so options stay comparable in size.
+    const maxW = Math.max(...made.map((m) => m.instance.width));
+    const fits = Math.floor((sectionWidth + GAP) / (Math.max(maxW + 32, 180) + GAP));
+    const cols = Math.max(1, Math.min(4, made.length, fits));
+    const cardW = Math.floor((sectionWidth - GAP * (cols - 1)) / cols);
+    const scale = Math.min(1, (cardW - 32) / maxW);
+
+    const grid = createFrame(block, 'Options', { autoLayout: true, layoutMode: 'HORIZONTAL', spacing: GAP });
+    grid.layoutSizingHorizontal = 'FILL';
+    grid.layoutWrap = 'WRAP';
+    grid.counterAxisSpacing = GAP;
+
+    made.forEach(({ value, instance, alsoChanged }) => {
+      const card = createFrame(grid, value, { width: cardW, autoLayout: true, layoutMode: 'VERTICAL', spacing: DESIGN.spacing.sm });
+      const well = createFrame(card, 'Artwork', {
+        autoLayout: true,
+        layoutMode: 'VERTICAL',
+        padding: DESIGN.spacing.lg,
+        background: DESIGN.colors.background,
+        cornerRadius: DESIGN.radius.md,
+      });
+      well.layoutSizingHorizontal = 'FILL';
+      well.counterAxisAlignItems = 'CENTER';
+      well.appendChild(instance);
+      if (scale < 1) instance.rescale(scale);
+      const name = value === prop.defaultValue ? `${value} (default)` : value;
+      const note = alsoChanged.length ? ` · shown with ${alsoChanged.join(', ')}` : '';
+      createText(card, name + note, {
+        fontSize: DESIGN.typography.sizes.sm,
+        color: DESIGN.colors.textSecondary,
+        width: cardW,
+      }).layoutSizingHorizontal = 'FILL';
+    });
+  }
 }
 
 // ── Unique token names ────────────────────────────────────────────────────────
@@ -371,449 +635,306 @@ function uniqueTokenNames(bindings: any[], limit = 6): string[] {
   return result;
 }
 
-// ── Anatomy diagram ───────────────────────────────────────────────────────────
-//
-// Badges are placed adjacent to the component (not at diagram edges),
-// with short ~40px stub lines connecting to the component boundary.
+// ── Positioning ──────────────────────────────────────────────────────────────
 
-// Extract all nodes from a component instance recursively
-function extractAllNodesFromInstance(node: any): any[] {
-  const allNodes: any[] = [];
+const DOC_MARGIN = 200;
 
-  function traverse(n: any): void {
-    if (!n) return;
-
-    // Add current node if it's a meaningful structural element
-    if (n.type && n.name && !n.name.includes('=')) {
-      const types = ['FRAME', 'GROUP', 'INSTANCE', 'COMPONENT', 'TEXT', 'VECTOR', 'RECTANGLE', 'ELLIPSE', 'BUTTON', 'SHAPE'];
-      if (types.includes(n.type)) {
-        allNodes.push({
-          name: n.name,
-          type: n.type,
-          id: n.id,
-          x: n.x || 0,
-          y: n.y || 0,
-          width: n.width || 0,
-          height: n.height || 0,
-        });
-      }
-    }
-
-    // Traverse children
-    if (n.children && Array.isArray(n.children)) {
-      for (const child of n.children) {
-        traverse(child);
-      }
-    }
-  }
-
-  traverse(node);
-  return allNodes;
+// Specs always sit in a row to the far right of the page, clear of all frames.
+function placeDocFarRight(currentPage: PageNode, doc: FrameNode): void {
+  const others = ((currentPage.children || []) as any[]).filter((n) => n !== doc);
+  const boxOf = (n: any) => safeGet(() => n.absoluteBoundingBox) as Box | undefined;
+  const boxes = (list: any[]) => list.map(boxOf).filter((b): b is Box => !!b);
+  const position = farRightPosition(
+    boxes(others),
+    boxes(others.filter((n) => String(n.name).endsWith('— Specs'))),
+    DOC_MARGIN
+  );
+  if (!position) return;
+  doc.x = position.x;
+  doc.y = position.y;
 }
 
-function createAnatomyDiagram(
-  parent: FrameNode,
-  selectedNode: any,
-  anatomy: any[],
-  width: number
-): void {
-  // If anatomy is empty or incomplete, try to extract from the selected node directly
-  let anatomyToUse = anatomy;
-  if (!anatomyToUse || anatomyToUse.length < 3) {
-    // Get all nodes from the instance for more complete anatomy
-    const defaultVariant = safeGet(() => selectedNode.defaultVariant);
-    const sourceNode = defaultVariant || selectedNode;
-    const allInstanceNodes = extractAllNodesFromInstance(sourceNode);
-
-    if (allInstanceNodes.length > 0) {
-      anatomyToUse = allInstanceNodes.map((n: any) => ({
-        name: n.name,
-        description: '',
-        nodeId: n.id,
-        nodeType: n.type,
-      }));
-    }
-  }
-
-  if (!anatomyToUse || anatomyToUse.length === 0) return;
-
-  const BADGE = 20;
-  const STUB = 40;        // horizontal distance from component edge to badge
-  const PADDING_V = 32;
-
+// Bring the newly generated doc into view — without this, a doc placed
+// beside a component far from the user's current scroll position (or, with
+// the previous positioning logic, anywhere on the page) is effectively
+// invisible until the user manually hunts for it.
+function focusViewportOnDoc(page: PageNode, docContainer: FrameNode): void {
   try {
-    // ── 1. Create instance ──────────────────────────────────────────────────
-    let instance: InstanceNode | null = null;
-    if (selectedNode.type === 'COMPONENT_SET') {
-      const dv = safeGet(() => selectedNode.defaultVariant);
-      if (dv) instance = (dv as any).createInstance();
-    } else if (selectedNode.type === 'COMPONENT') {
-      instance = selectedNode.createInstance();
-    }
-    if (!instance) return;
-
-    const instW = instance.width;
-    const instH = instance.height;
-
-    // Safety check: if dimensions are variable-bound symbols, skip diagram
-    if (typeof instW !== 'number' || typeof instH !== 'number') return;
-
-    // ── 2. Size the diagram frame ───────────────────────────────────────────
-    const badgesEachSide = Math.ceil(anatomy.length / 2);
-    const minHForBadges = badgesEachSide * (BADGE + 8) + PADDING_V * 2;
-    // Ensure minimum height of 400px to show complex component content properly
-    const diagramH = Math.max(instH + PADDING_V * 2, minHForBadges, 400);
-
-    // Ensure diagram width accommodates badges on both sides
-    const minWidthForBadges = instW + (STUB + BADGE) * 2 + PADDING_V * 2;
-    const diagramW = Math.max(width, minWidthForBadges);
-
-    const diagram = figma.createFrame();
-    diagram.name = 'Anatomy Diagram';
-    diagram.resize(diagramW, diagramH);
-    diagram.fills = [{ type: 'SOLID', color: { r: 0.96, g: 0.97, b: 0.99 } }];
-    diagram.strokes = [{ type: 'SOLID', color: DESIGN.colors.border }];
-    diagram.strokeWeight = 1;
-    diagram.cornerRadius = DESIGN.radius.md;
-    parent.appendChild(diagram);
-    diagram.layoutSizingHorizontal = 'FILL';
-
-    // ── 3. Place instance centred ───────────────────────────────────────────
-    const instX = Math.round((diagramW - instW) / 2);
-    const instY = Math.round((diagramH - instH) / 2);
-    diagram.appendChild(instance);
-    instance.x = instX;
-    instance.y = instY;
-
-    // ── 4. Helper: find any node in instance tree by name (recursive) ──────────
-    function findNodeInTree(nodes: any[], targetName: string): any | null {
-      if (!nodes) return null;
-      for (const node of nodes) {
-        if (node.name?.toLowerCase().trim() === targetName.toLowerCase().trim()) return node;
-        if (node.children) {
-          const found = findNodeInTree(node.children, targetName);
-          if (found) return found;
-        }
-      }
-      return null;
-    }
-
-    // ── 5. Gather all nodes from instance (flattened) ─────────────────────────
-    const allInstNodes: any[] = [];
-    function collectAllNodes(nodes: any[]): void {
-      if (!nodes) return;
-      for (const node of nodes) {
-        allInstNodes.push(node);
-        if (node.children) collectAllNodes(node.children);
-      }
-    }
-    const instChildren = Array.from(safeGet(() => instance!.children) || []) as any[];
-    collectAllNodes(instChildren);
-
-    // ── 6. Pre-compute badge Y positions (peripheral stacking) ───────────────
-    // Place badges on edges in a peripheral pattern (like Specs plugin)
-    const leftBadgeYs: number[] = [];
-    const rightBadgeYs: number[] = [];
-    const badgeSpacing = BADGE + 10;
-    const totalBadges = anatomyToUse.length;
-    const badgesPerSide = Math.ceil(totalBadges / 2);
-
-    // Calculate centered vertical distribution for each side
-    const availHeight = diagramH - PADDING_V * 2;
-    const totalHeightNeeded = (badgesPerSide - 1) * badgeSpacing + BADGE;
-    const topOffset = PADDING_V + Math.max(0, (availHeight - totalHeightNeeded) / 2);
-
-    for (let i = 0; i < badgesPerSide; i++) {
-      leftBadgeYs.push(Math.round(topOffset + i * badgeSpacing));
-      rightBadgeYs.push(Math.round(topOffset + i * badgeSpacing));
-    }
-
-    // ── 7. Draw leaders and badges ───────────────────────────────────────────
-    let li = 0;
-    let ri = 0;
-    const LINE_WIDTH = 2;
-
-    anatomyToUse.slice(0, 12).forEach((part, idx) => {
-      try {
-        const partName = (part.name || part.partName || '').toLowerCase().trim();
-        // First try exact match in direct children, then search full tree
-        let target = instChildren.find((c: any) => c.name?.toLowerCase().trim() === partName);
-        if (!target) {
-          target = findNodeInTree(instChildren, partName);
-        }
-        if (!target && idx < instChildren.length) {
-          target = instChildren[idx];
-        }
-
-        const goLeft = idx % 2 === 0;
-        const badgeY = goLeft ? leftBadgeYs[li++] : rightBadgeYs[ri++];
-        const badgeCY = badgeY + BADGE / 2;
-
-        // Component edge (left or right boundary) — where the dot sits
-        const edgeX = goLeft ? instX : instX + instW;
-
-        // Badge X: STUB away from component edge (not at diagram edge)
-        const badgeX = goLeft ? instX - STUB - BADGE : instX + instW + STUB;
-        const badgeCenterX = badgeX + BADGE / 2;
-
-        // Part vertical centre — more accurate calculation
-        let partCY = instY + instH / 2;
-        if (target) {
-          const targetTop = target.y ?? 0;
-          const targetHeight = target.height ?? instH;
-          partCY = instY + targetTop + targetHeight / 2;
-        }
-
-        // Endpoint dot at component edge (7px circle)
-        const dot = figma.createEllipse();
-        dot.resize(7, 7);
-        dot.x = Math.round(edgeX - 3.5);
-        dot.y = Math.round(partCY - 3.5);
-        dot.fills = [{ type: 'SOLID', color: DESIGN.colors.primary }];
-        diagram.appendChild(dot);
-
-        // Draw L-shaped connector: horizontal then vertical
-        // Horizontal: from component edge to stub distance
-        const hLen = STUB;
-        const hLine = figma.createRectangle();
-        hLine.resize(hLen, LINE_WIDTH);
-        if (goLeft) {
-          hLine.x = Math.round(edgeX - hLen);
-        } else {
-          hLine.x = Math.round(edgeX);
-        }
-        hLine.y = Math.round(partCY - LINE_WIDTH / 2);
-        hLine.fills = [{ type: 'SOLID', color: DESIGN.colors.primary }];
-        diagram.appendChild(hLine);
-
-        // Vertical: from part center level to badge center level
-        if (Math.abs(partCY - badgeCY) > 2) {
-          const vLen = Math.round(Math.abs(partCY - badgeCY));
-          const vLine = figma.createRectangle();
-          vLine.resize(LINE_WIDTH, vLen);
-          const vX = goLeft ? edgeX - hLen : edgeX + hLen;
-          vLine.x = Math.round(vX - LINE_WIDTH / 2);
-          vLine.y = Math.round(Math.min(partCY, badgeCY));
-          vLine.fills = [{ type: 'SOLID', color: DESIGN.colors.primary }];
-          diagram.appendChild(vLine);
-        }
-
-        // Final horizontal: from the vertical connector to badge center
-        const finalHX = goLeft ? edgeX - hLen : edgeX + hLen;
-        const finalLen = Math.abs(badgeCenterX - finalHX);
-        if (finalLen > 1) {
-          const finalH = figma.createRectangle();
-          finalH.resize(finalLen, LINE_WIDTH);
-          finalH.x = Math.round(Math.min(finalHX, badgeCenterX));
-          finalH.y = Math.round(badgeCY - LINE_WIDTH / 2);
-          finalH.fills = [{ type: 'SOLID', color: DESIGN.colors.primary }];
-          diagram.appendChild(finalH);
-        }
-
-        // Badge circle
-        const badge = figma.createFrame();
-        badge.name = `Callout ${idx + 1}`;
-        badge.resize(BADGE, BADGE);
-        badge.cornerRadius = BADGE / 2;
-        badge.fills = [{ type: 'SOLID', color: DESIGN.colors.primary }];
-        badge.effects = [{
-          type: 'DROP_SHADOW',
-          color: { r: 0, g: 0, b: 0, a: 0.18 },
-          offset: { x: 0, y: 1 },
-          radius: 3,
-          spread: 0,
-          visible: true,
-          blendMode: 'NORMAL',
-        }];
-        badge.x = Math.round(badgeX);
-        badge.y = Math.round(badgeY);
-        badge.layoutMode = 'VERTICAL';
-        badge.primaryAxisAlignItems = 'CENTER';
-        badge.counterAxisAlignItems = 'CENTER';
-        badge.primaryAxisSizingMode = 'FIXED';
-        badge.counterAxisSizingMode = 'FIXED';
-
-        const num = figma.createText();
-        num.fontName = { family: DESIGN.typography.fontFamily, style: DESIGN.typography.weights.bold };
-        num.fontSize = 9;
-        num.characters = String(idx + 1);
-        num.fills = [{ type: 'SOLID', color: DESIGN.colors.white }];
-        num.textAutoResize = 'WIDTH_AND_HEIGHT';
-        badge.appendChild(num);
-        diagram.appendChild(badge);
-
-      } catch (_) { /* skip individual annotation on error */ }
-    });
-
-  } catch (_) { /* skip entire diagram on failure */ }
-}
-
-// ── Per-anatomy-part spec chips ───────────────────────────────────────────────
-
-function renderPartSpecs(
-  parent: FrameNode,
-  nodeId: string | undefined,
-  nodeName: string,
-  selectedNode: any
-): void {
-  try {
-    let actualNode: any = null;
-
-    if (nodeId) actualNode = safeGet(() => figma.getNodeById(nodeId));
-
-    if (!actualNode) {
-      let searchRoot: any = selectedNode;
-      if (selectedNode.type === 'COMPONENT_SET') {
-        searchRoot = safeGet(() => selectedNode.defaultVariant) || selectedNode;
-      }
-      const children = Array.from(safeGet(() => searchRoot.children) || []) as any[];
-      actualNode = children.find((c: any) => c.name?.toLowerCase().trim() === nodeName.toLowerCase().trim());
-    }
-
-    if (!actualNode) return;
-
-    const { autoLayout, appearance, typography } = extractNodeSpecs(actualNode);
-    const filteredAutoLayout = autoLayout.filter(spec =>
-      !spec.label.includes('PRIMARY') && !spec.label.includes('COUNTER')
-    );
-    const allSpecs = [...typography, ...filteredAutoLayout, ...appearance];
-    if (allSpecs.length === 0) return;
-
-    const chipsRow = createFrame(parent, 'Part Specs', {
-      autoLayout: true,
-      layoutMode: 'HORIZONTAL',
-      spacing: 8,
-      padding: DESIGN.spacing.sm,
-      cornerRadius: DESIGN.radius.sm,
-    });
-    chipsRow.layoutSizingHorizontal = 'FILL';
-    chipsRow.counterAxisAlignItems = 'CENTER';
-    chipsRow.layoutWrap = 'WRAP';
-    chipsRow.itemReverseZIndex = false;
-    (chipsRow as any).counterAxisSpacing = 8;
-
-    allSpecs.slice(0, 8).forEach(({ label, value }) => {
-      const chip = createFrame(chipsRow, 'Spec Chip', {
-        autoLayout: true,
-        layoutMode: 'HORIZONTAL',
-        spacing: 3,
-        padding: { top: 2, right: 6, bottom: 2, left: 6 },
-        background: { r: 0.93, g: 0.95, b: 0.99 },
-        cornerRadius: DESIGN.radius.sm,
-      });
-      createText(chip, label, {
-        fontSize: DESIGN.typography.sizes.xs,
-        fontWeight: DESIGN.typography.weights.medium,
-        color: DESIGN.colors.textTertiary,
-      });
-      createText(chip, value, {
-        fontSize: DESIGN.typography.sizes.xs,
-        fontWeight: DESIGN.typography.weights.regular,
-        color: DESIGN.colors.text,
-      });
-    });
-  } catch (_) { /* skip on any error */ }
-}
-
-// ── Smart positioning: find optimal placement for new document ────────────────
-
-function findOptimalDocPosition(currentPage: PageNode, selectedNode: any | undefined): { x: number; y: number } {
-  const MARGIN = 80; // Increased margin to avoid overlaps
-  const DEFAULT_X = 100;
-  const DEFAULT_Y = 100;
-
-  // Find the rightmost x position across all frames on the page
-  let maxRightX = 0;
-
-  function findRightmostX(node: any): void {
-    if (!node) return;
-
-    // Check all nodes for position data
-    if (node.x !== undefined && node.width !== undefined) {
-      const rightX = node.x + node.width;
-      if (rightX > maxRightX) {
-        maxRightX = rightX;
-      }
-    }
-
-    // Recurse into all children
-    if (node.children && Array.isArray(node.children)) {
-      node.children.forEach((child: any) => findRightmostX(child));
-    }
-  }
-
-  // Scan entire page
-  findRightmostX(currentPage);
-
-  // If we found any elements, position to the right
-  if (maxRightX > 0) {
-    return { x: Math.round(maxRightX + MARGIN), y: DEFAULT_Y };
-  }
-
-  // Fallback: default position
-  return { x: DEFAULT_X, y: DEFAULT_Y };
+    page.selection = [docContainer];
+    figma.viewport.scrollAndZoomIntoView([docContainer]);
+  } catch (_) { /* viewport API unavailable in this context — skip */ }
 }
 
 // ── Main render ───────────────────────────────────────────────────────────────
 
+// ── Foundations section ──────────────────────────────────────────────────────
+
+// A checked option must never vanish silently: when a section has nothing to
+// show, say why in a quiet note instead of omitting it.
+async function renderEmptySection(
+  docContainer: FrameNode,
+  title: string,
+  subtitle: string,
+  sectionWidth: number,
+  reason: string
+): Promise<void> {
+  const section = await createDocSection(docContainer, title, sectionWidth, subtitle);
+  const box = createFrame(section, 'Empty Note', {
+    autoLayout: true,
+    layoutMode: 'VERTICAL',
+    padding: DESIGN.spacing.lg,
+    background: DESIGN.colors.background,
+    cornerRadius: DESIGN.radius.md,
+  });
+  box.layoutSizingHorizontal = 'FILL';
+  const t = createText(box, reason, {
+    fontSize: DESIGN.typography.sizes.base,
+    fontWeight: DESIGN.typography.weights.regular,
+    color: DESIGN.colors.textSecondary,
+    lineHeight: DESIGN.typography.lineHeights.base,
+  });
+  t.textAutoResize = 'HEIGHT';
+  t.layoutSizingHorizontal = 'FILL';
+}
+
+async function renderFoundationsSection(docContainer: FrameNode, foundations: any, sectionWidth: number): Promise<void> {
+  const colors = Array.isArray(foundations?.colors) ? foundations.colors : [];
+  const typography = Array.isArray(foundations?.typography) ? foundations.typography : [];
+  const spacingTokens = [
+    ...(Array.isArray(foundations?.spacing) ? foundations.spacing : []),
+    ...(Array.isArray(foundations?.borderRadius) ? foundations.borderRadius : []),
+  ];
+
+  const FOUNDATIONS_SUB = 'Colors, type and spacing tokens used by the selection.';
+  if (colors.length === 0 && typography.length === 0 && spacingTokens.length === 0) {
+    await renderEmptySection(
+      docContainer, 'Foundations', FOUNDATIONS_SUB, sectionWidth,
+      'No color, text or spacing styles or variables were found in this file. If your tokens live in a published library, they are not readable from here — define local styles or variables to see them listed.'
+    );
+    return;
+  }
+
+  const section = await createDocSection(docContainer, 'Foundations', sectionWidth, FOUNDATIONS_SUB);
+
+  if (colors.length > 0) {
+    createText(section, 'Colors', {
+      fontSize: DESIGN.typography.sizes.sm,
+      fontWeight: DESIGN.typography.weights.semibold,
+      color: DESIGN.colors.text,
+    });
+    const chipRow = createFrame(section, 'Color Chips', {
+      autoLayout: true,
+      layoutMode: 'HORIZONTAL',
+      spacing: DESIGN.spacing.sm,
+    });
+    chipRow.layoutSizingHorizontal = 'FILL';
+    chipRow.layoutWrap = 'WRAP';
+    chipRow.counterAxisSpacing = DESIGN.spacing.sm;
+    for (const c of colors.slice(0, 24)) {
+      await createTokenChip(chipRow, c.label || c.tokenName, c.value?.hex || '', { color: c.value?.rgb });
+    }
+  }
+
+  if (typography.length > 0) {
+    createText(section, 'Typography', {
+      fontSize: DESIGN.typography.sizes.sm,
+      fontWeight: DESIGN.typography.weights.semibold,
+      color: DESIGN.colors.text,
+    });
+    await createPropertyGrid(
+      section,
+      typography.slice(0, 24).map((t: any) => ({
+        label: t.label || t.tokenName,
+        value: `${t.fontFamily} ${t.fontWeight} · ${t.fontSize}/${t.lineHeight?.value ?? '—'}${t.lineHeight?.unit ?? ''}`,
+      })),
+      sectionWidth
+    );
+  }
+
+  if (spacingTokens.length > 0) {
+    createText(section, 'Spacing & Radius', {
+      fontSize: DESIGN.typography.sizes.sm,
+      fontWeight: DESIGN.typography.weights.semibold,
+      color: DESIGN.colors.text,
+    });
+    await createPropertyCards(
+      section,
+      spacingTokens.slice(0, 24).map((t: any) => ({
+        label: t.label || t.tokenName,
+        value: `${t.value}${t.unit || 'px'}`,
+      }))
+    );
+  }
+}
+
+// ── Modes section ─────────────────────────────────────────────────────────────
+
+async function renderModesSection(docContainer: FrameNode, specSource: any, sectionWidth: number): Promise<void> {
+  try {
+    const collections = localCollections();
+    const collection = collections.find((c) => Array.isArray(c.modes) && c.modes.length > 1);
+    const MODES_SUB = 'The same component rendered in each variable mode.';
+    if (!collection || !specSource) {
+      await renderEmptySection(
+        docContainer, 'Modes', MODES_SUB, sectionWidth,
+        'No variable collection with more than one mode (such as Light / Dark) was found in this file, so there is nothing to compare.'
+      );
+      return;
+    }
+
+    const section = await createDocSection(docContainer, 'Modes', sectionWidth, MODES_SUB);
+    const row = createFrame(section, 'Modes Row', {
+      autoLayout: true,
+      layoutMode: 'HORIZONTAL',
+      spacing: DESIGN.spacing.lg,
+    });
+    row.layoutSizingHorizontal = 'FILL';
+    row.layoutWrap = 'WRAP';
+    row.counterAxisSpacing = DESIGN.spacing.lg;
+
+    for (const mode of collection.modes) {
+      try {
+        const instance = specSource.createInstance?.();
+        if (!instance) continue;
+
+        const card = createFrame(row, `Mode: ${mode.name}`, {
+          autoLayout: true,
+          layoutMode: 'VERTICAL',
+          spacing: 12,
+          padding: 16,
+          borderColor: DESIGN.colors.border,
+          borderWidth: 1,
+          cornerRadius: DESIGN.radius.md,
+        });
+        card.counterAxisAlignItems = 'CENTER';
+
+        card.appendChild(instance);
+        instance.setExplicitVariableModeForCollection(collection, mode.modeId);
+        const maxW = sectionWidth - 34;
+        if (instance.width > maxW) instance.rescale(maxW / instance.width);
+
+        createText(card, mode.name, {
+          fontSize: DESIGN.typography.sizes.xs,
+          fontWeight: DESIGN.typography.weights.semibold,
+          color: DESIGN.colors.textSecondary,
+        });
+      } catch (_) { /* skip this mode on error */ }
+    }
+  } catch (_) { /* Variable Modes API unavailable or errored — skip section */ }
+}
+
 export async function renderFigmaPage(
   components: any[],
   selectedNode?: any,
-  foundations?: any
+  foundations?: any,
+  renderOptions?: {
+    includeAnatomy?: boolean;
+    includeProps?: boolean;
+    includeAccessibility?: boolean;
+    includeFoundations?: boolean;
+    includeModes?: boolean;
+    themeFromDesignSystem?: boolean;
+    includeHealth?: boolean;
+    includeResize?: boolean;
+    includeRedlines?: boolean;
+  }
 ): Promise<string> {
+  // Fetched before drawing: under dynamic-page access these lookups are async.
+  const nodesById = new Map<string, any>();
+  for (const component of components || []) {
+    if (component.id) nodesById.set(component.id, await figma.getNodeByIdAsync(component.id).catch(() => null));
+  }
+  await preloadLookups([selectedNode, ...Array.from(nodesById.values())].filter(Boolean));
+
   const currentPage = figma.currentPage;
   if (!currentPage) throw new Error('No active page in Figma');
+
+  // Theme the spec's accent colors — either the built-in brand palette, or,
+  // when the option is on, a primary/accent color derived from the file's own
+  // color tokens (foundations). Set on every run so state never leaks between
+  // generations.
+  const themeMatched = applyDocTheme(foundations, selectedNode, renderOptions?.themeFromDesignSystem === true);
 
   await loadFont(DESIGN.typography.fontFamily, DESIGN.typography.weights.regular);
   await loadFont(DESIGN.typography.fontFamily, DESIGN.typography.weights.medium);
   await loadFont(DESIGN.typography.fontFamily, DESIGN.typography.weights.semibold);
   await loadFont(DESIGN.typography.fontFamily, DESIGN.typography.weights.bold);
 
-  // Use smart positioning to place document to the right of existing docs
-  const position = findOptimalDocPosition(currentPage, selectedNode);
   const componentName = selectedNode?.name || components?.[0]?.name || 'Component';
   const isSingleComponent = !components || components.length <= 1;
-  const sectionWidth = DOC_WIDTH - DOC_PADDING * 2;
+  // Widen the page for wide components so the artwork is never squeezed.
+  const artNode: any = selectedNode?.type === 'COMPONENT_SET'
+    ? safeGet(() => selectedNode.defaultVariant)
+    : selectedNode;
+  const artW = Number(safeGet(() => artNode.width)) || 0;
+  const docWidth = Math.round(Math.min(DOC_MAX_WIDTH, Math.max(DOC_MIN_WIDTH, artW + DOC_PADDING * 2 + 192)));
+  const sectionWidth = docWidth - DOC_PADDING * 2;
 
   // ── Document container ────────────────────────────────────────────────────
   const docContainer = createFrame(currentPage, `${componentName} — Specs`, {
-    width: DOC_WIDTH,
+    width: docWidth,
     autoLayout: true,
     layoutMode: 'VERTICAL',
-    spacing: DESIGN.spacing.xl,
+    spacing: DESIGN.spacing.xxl,
     padding: DOC_PADDING,
     background: DESIGN.colors.white,
+    cornerRadius: DESIGN.radius.lg,
   });
-  docContainer.x = position.x;
-  docContainer.y = position.y;
+  placeDocFarRight(currentPage, docContainer);
 
-  // ── Header ────────────────────────────────────────────────────────────────
+  // ── Header (hero) ─────────────────────────────────────────────────────────
+  // Component type becomes the eyebrow/kicker; counts become pills — folded
+  // into the header instead of a separate flat metadata line.
   const firstDesc = isSingleComponent ? (components?.[0]?.description || undefined) : undefined;
-  await createDocHeader(docContainer, componentName, firstDesc, sectionWidth);
+  const headerMeta: { kicker?: string; tags: string[] } = { tags: [] };
+  if (selectedNode?.type === 'COMPONENT_SET') {
+    headerMeta.kicker = 'Component Set';
+    const vc = safeGet(() => (selectedNode.children || []).length);
+    if (vc) headerMeta.tags.push(`${vc} variants`);
+  } else if (selectedNode?.type === 'COMPONENT') {
+    headerMeta.kicker = 'Component';
+  }
+  if (renderOptions?.themeFromDesignSystem === true) {
+    headerMeta.tags.push(themeMatched ? 'Accent from design system' : 'Default accent (no brand color found)');
+  }
+  const anatCount = artNode ? countParts(selectedNode) : 0;
+  if (anatCount) headerMeta.tags.push(`${anatCount} anatomy part${anatCount === 1 ? '' : 's'}`);
 
-  // ── Metadata row ──────────────────────────────────────────────────────────
-  {
-    const items: string[] = [];
-    if (selectedNode?.type === 'COMPONENT_SET') {
-      items.push('Component Set');
-      const vc = safeGet(() => (selectedNode.children || []).length);
-      if (vc) items.push(`${vc} variants`);
-    } else if (selectedNode?.type === 'COMPONENT') {
-      items.push('Component');
-    }
-    const anatCount = components?.[0]?.anatomy?.length || 0;
-    if (anatCount) items.push(`${anatCount} anatomy parts`);
+  await createDocHeader(docContainer, componentName, firstDesc, sectionWidth, headerMeta);
 
-    if (items.length) {
-      createText(docContainer, items.join('  ·  '), {
-        fontSize: DESIGN.typography.sizes.xs,
-        fontWeight: DESIGN.typography.weights.regular,
-        color: DESIGN.colors.textTertiary,
-      });
-    }
+  // ── Changes since the last spec ───────────────────────────────────────────
+  if (isSingleComponent && selectedNode) {
+    try {
+      const specNode: any = selectedNode.type === 'COMPONENT_SET'
+        ? (safeGet(() => selectedNode.defaultVariant) || selectedNode)
+        : selectedNode;
+      const defsNode: any = selectedNode.type === 'COMPONENT_SET' ? selectedNode : specNode;
+      const flat = (n: any): Record<string, string> => {
+        const sp = extractNodeSpecs(n);
+        const o: Record<string, string> = {};
+        [...sp.autoLayout, ...sp.appearance, ...sp.typography].forEach(({ label, value }) => {
+          if (!['Primary axis align', 'Counter axis align', 'Clip content', 'Wrap'].includes(label)) o[label] = formatSpecValue(value);
+        });
+        return o;
+      };
+      const snap = buildSnapshot(selectedNode, specNode, extractAllComponentProperties(defsNode), flat);
+      await renderChangesSection(docContainer, loadSnapshot(selectedNode), snap, sectionWidth);
+      saveSnapshot(selectedNode, snap);
+    } catch (_) { /* change tracking is best-effort */ }
   }
 
-  if (!components || components.length === 0) return currentPage.id;
+  // ── Foundations ───────────────────────────────────────────────────────────
+  if (renderOptions?.includeFoundations !== false && foundations) {
+    try {
+      await renderFoundationsSection(docContainer, foundations, sectionWidth);
+    } catch (_) { /* skip on error */ }
+  }
+
+  if (!components || components.length === 0) {
+    placeDocFarRight(currentPage, docContainer);
+    focusViewportOnDoc(currentPage, docContainer);
+    return currentPage.id;
+  }
 
   const specSource: any = selectedNode
     ? (selectedNode.type === 'COMPONENT_SET'
@@ -821,321 +942,68 @@ export async function renderFigmaPage(
         : selectedNode)
     : null;
 
-  // ── 1. Anatomy (moved first for better scannability) ────────────────────────
-  if (isSingleComponent && components.length > 0) {
-    let anatomy: any[] = components[0].anatomy || [];
+  // Section toggles (default on when unspecified). The three core sections
+  // below default checked in the UI; Foundations/Modes default off.
+  const includeAnatomy = renderOptions?.includeAnatomy !== false;
+  const includeProps = renderOptions?.includeProps !== false;
+  const includeAccessibility = renderOptions?.includeAccessibility !== false;
 
-    // If anatomy is incomplete (< 3 parts), extract from instance
-    if (anatomy.length < 3 && selectedNode) {
-      try {
-        const sourceNode = selectedNode.type === 'COMPONENT_SET'
-          ? (safeGet(() => selectedNode.defaultVariant) || selectedNode)
-          : selectedNode;
-        const allInstanceNodes = extractAllNodesFromInstance(sourceNode);
-        if (allInstanceNodes.length > 0) {
-          anatomy = allInstanceNodes.map((n: any) => ({
-            name: n.name,
-            description: '',
-            nodeId: n.id,
-            nodeType: n.type,
-          }));
-        }
-      } catch (_) { /* use original anatomy */ }
-    }
-
-    if (anatomy.length > 0) {
-      const anatomySection = await createDocSection(docContainer, 'Anatomy', sectionWidth);
-
-      if (selectedNode) {
-        createAnatomyDiagram(anatomySection, selectedNode, anatomy, sectionWidth);
-      }
-
-      const anatomyList = createFrame(anatomySection, 'Anatomy List', {
-        autoLayout: true,
-        layoutMode: 'VERTICAL',
-        spacing: DESIGN.spacing.xs,
-      });
-      anatomyList.layoutSizingHorizontal = 'FILL';
-
-      anatomy.slice(0, 20).forEach((part, i) => {
-        const label = part.name || part.partName || '—';
-        const role = part.description || part.role || '';
-        const nodeType = (part.nodeType || '').toUpperCase();
-
-        const card = createFrame(anatomyList, `Anatomy ${i + 1}`, {
-          autoLayout: true,
-          layoutMode: 'HORIZONTAL',
-          spacing: DESIGN.spacing.md,
-          padding: { top: DESIGN.spacing.sm, right: DESIGN.spacing.md, bottom: DESIGN.spacing.sm, left: DESIGN.spacing.md },
-          background: DESIGN.colors.white,
-          cornerRadius: DESIGN.radius.sm,
-          borderColor: DESIGN.colors.border,
-          borderWidth: 1,
-        });
-        card.layoutSizingHorizontal = 'FILL';
-        card.counterAxisAlignItems = 'MIN';
-
-        const numBadge = createFrame(card, 'Num', {
-          autoLayout: true,
-          layoutMode: 'VERTICAL',
-          padding: { top: 2, right: 0, bottom: 0, left: 0 },
-        });
-        createText(numBadge, String(i + 1).padStart(2, '0'), {
-          fontSize: DESIGN.typography.sizes.xs,
-          fontWeight: DESIGN.typography.weights.bold,
-          color: DESIGN.colors.primary,
-          width: 20,
-        });
-
-        const content = createFrame(card, 'Content', {
-          autoLayout: true,
-          layoutMode: 'VERTICAL',
-          spacing: 4,
-        });
-        content.layoutSizingHorizontal = 'FILL';
-
-        const nameRow = createFrame(content, 'Name Row', {
-          autoLayout: true,
-          layoutMode: 'HORIZONTAL',
-          spacing: DESIGN.spacing.xs,
-        });
-        nameRow.layoutSizingHorizontal = 'FILL';
-        nameRow.counterAxisAlignItems = 'CENTER';
-
-        createText(nameRow, label, {
-          fontSize: DESIGN.typography.sizes.sm,
-          fontWeight: DESIGN.typography.weights.semibold,
-          color: DESIGN.colors.text,
-        });
-
-        if (nodeType) {
-          const typeTag = createFrame(nameRow, 'Type Tag', {
-            autoLayout: true,
-            layoutMode: 'HORIZONTAL',
-            spacing: 0,
-            padding: { top: 2, right: 6, bottom: 2, left: 6 },
-            background: { r: 0.93, g: 0.95, b: 0.99 },
-              cornerRadius: DESIGN.radius.sm,
-          });
-          createText(typeTag, nodeType, {
-            fontSize: 9,
-            fontWeight: DESIGN.typography.weights.medium,
-            color: DESIGN.colors.primary,
-          });
-        }
-
-        if (role) {
-          const roleFrame = createFrame(content, 'Role', {
-            autoLayout: true,
-            layoutMode: 'VERTICAL',
-            spacing: 0,
-          });
-          roleFrame.layoutSizingHorizontal = 'FILL';
-          roleFrame.layoutSizingVertical = 'HUG';
-          const roleT = createText(roleFrame, role, {
-            fontSize: DESIGN.typography.sizes.xs,
-            fontWeight: DESIGN.typography.weights.regular,
-            color: DESIGN.colors.textSecondary,
-          });
-          roleT.layoutSizingHorizontal = 'FILL';
-          roleT.layoutSizingVertical = 'HUG';
-          roleT.textAutoResize = 'NONE';
-        }
-
-        if (selectedNode) {
-          renderPartSpecs(content, part.nodeId, label, selectedNode);
-        }
-      });
-
-      if (anatomy.length > 20) {
-        createText(anatomySection, `+ ${anatomy.length - 20} more parts`, {
-          fontSize: DESIGN.typography.sizes.xs,
-          fontWeight: DESIGN.typography.weights.regular,
-          color: DESIGN.colors.textTertiary,
-        });
-      }
-    }
-  }
-
-  // ── 2. Properties (all component property definitions) ────────────────────
-  const variantGroups: any[] = components[0]?.variantGroups || [];
-  const variantCombinations: string[] = components[0]?.variantCombinations || [];
-
-  if (specSource) {
-    const allProps = extractAllComponentProperties(specSource);
-    if (allProps.length > 0) {
-      const propsSection = await createDocSection(docContainer, 'Properties', sectionWidth);
-
-      const propCards = allProps.map((p: any) => ({
-        label: p.label || '—',
-        value: p.value || '—',
-      }));
-
-      await createPropertyCards(propsSection, propCards);
-    }
-  }
-
-  // ── 3. Variants Table with previews ─────────────────────────────────────────
-  if (variantCombinations.length > 0 && selectedNode) {
-    const variantsSection = await createDocSection(docContainer, 'Variants', sectionWidth);
-
-    // Create variant previews
+  // ── 1. Anatomy ─────────────────────────────────────────────────────────────
+  if (includeAnatomy && isSingleComponent && selectedNode) {
+    const anatomySection = await createDocSection(docContainer, 'Anatomy', sectionWidth, 'Every part of this component, with optional parts switched on. Numbers match the cards.');
     try {
-      const previewSize = 120; // Max preview dimension
-      const variantInstances: Array<{ instance: InstanceNode; label: string }> = [];
+      renderAnatomy(anatomySection, selectedNode, sectionWidth, extractNodeSpecs);
+    } catch (_) { anatomySection.remove(); }
+  }
 
-      // Get all variants from component set
-      if (selectedNode.type === 'COMPONENT_SET' && selectedNode.children) {
-        const variantNodes = Array.from(selectedNode.children as any[]);
-        variantNodes.slice(0, 12).forEach((vNode) => {
-          try {
-            if (vNode && (vNode.type === 'COMPONENT' || vNode.type === 'COMPONENT_SET')) {
-              const inst = (vNode as any).createInstance?.();
-              if (inst) {
-                variantInstances.push({
-                  instance: inst,
-                  label: vNode.name || 'Variant',
-                });
-              }
-            }
-          } catch (_) { /* skip on error */ }
-        });
-      }
+  // ── 2. Properties, then what the variants look like ─────────────────────
+  if (includeProps && specSource) {
+    // Definitions live on the component set (a variant child can't report them).
+    const defsSource = selectedNode?.type === 'COMPONENT_SET' ? selectedNode : specSource;
+    try {
+      await renderPropsSection(docContainer, defsSource, specSource, sectionWidth);
+      await renderVariantsSection(docContainer, defsSource, specSource, sectionWidth);
+    } catch (_) { /* properties are best-effort */ }
+  }
 
-      // Render variant previews (working version) + integrated detail cards
-      const previewGrid = createFrame(variantsSection, 'Variants Grid', {
-        autoLayout: true,
-        layoutMode: 'VERTICAL',
-        spacing: DESIGN.spacing.lg,
-        background: { r: 0.96, g: 0.97, b: 0.99 },
-        cornerRadius: DESIGN.radius.md,
-        padding: DESIGN.spacing.md,
-      });
-      previewGrid.layoutSizingHorizontal = 'FILL';
+  // ── 2b. Modes (variable-mode side-by-side previews) ─────────────────────────
+  if (renderOptions?.includeModes === true && isSingleComponent && specSource) {
+    await renderModesSection(docContainer, specSource, sectionWidth);
+  }
 
-      variantInstances.slice(0, 6).forEach((variant, idx) => {
-        // Create wrapper for variant (instance + card)
-        const variantWrapper = createFrame(previewGrid, `Variant ${idx + 1}`, {
-          autoLayout: true,
-          layoutMode: 'VERTICAL',
-          spacing: 16,
-          padding: 16,
-        });
-        variantWrapper.layoutSizingHorizontal = 'FILL';
-
-        // Append instance to wrapper FIRST
-        variantWrapper.appendChild(variant.instance);
-
-        // THEN set sizing properties
-        variant.instance.layoutSizingHorizontal = 'FILL';
-        variant.instance.layoutSizingVertical = 'HUG';
-
-        // Detail card with variant combination
-        if (idx < variantCombinations.length) {
-          const card = createFrame(variantWrapper, `Details ${idx + 1}`, {
-            autoLayout: true,
-            layoutMode: 'HORIZONTAL',
-            spacing: DESIGN.spacing.md,
-            padding: { top: DESIGN.spacing.sm, right: DESIGN.spacing.md, bottom: DESIGN.spacing.sm, left: DESIGN.spacing.md },
-            background: DESIGN.colors.white,
-            cornerRadius: DESIGN.radius.sm,
-            borderColor: DESIGN.colors.border,
-            borderWidth: 1,
-          });
-          card.layoutSizingHorizontal = 'FILL';
-
-          const numBadge = createFrame(card, 'Num', {
-            autoLayout: true,
-            layoutMode: 'HORIZONTAL',
-            spacing: 0,
-            padding: { top: 2, right: 6, bottom: 2, left: 6 },
-              cornerRadius: DESIGN.radius.sm,
-          });
-          createText(numBadge, String(idx + 1).padStart(2, '0'), {
-            fontSize: 10,
-            fontWeight: DESIGN.typography.weights.semibold,
-            color: DESIGN.colors.primary,
-          });
-
-          const text = createText(card, variantCombinations[idx], {
-            fontSize: DESIGN.typography.sizes.sm,
-            fontWeight: DESIGN.typography.weights.regular,
-            color: DESIGN.colors.text,
-          });
-          text.layoutSizingHorizontal = 'FILL';
-        }
-      });
-    } catch (_) {
-      // Fallback: just show text list without previews
-      const variantsList = createFrame(variantsSection, 'Variants List', {
-        autoLayout: true,
-        layoutMode: 'VERTICAL',
-        spacing: DESIGN.spacing.xs,
-      });
-      variantsList.layoutSizingHorizontal = 'FILL';
-
-      variantCombinations.forEach((combo, idx) => {
-        const card = createFrame(variantsList, `Variant ${idx + 1}`, {
-          autoLayout: true,
-          layoutMode: 'HORIZONTAL',
-          spacing: DESIGN.spacing.md,
-          padding: { top: DESIGN.spacing.sm, right: DESIGN.spacing.md, bottom: DESIGN.spacing.sm, left: DESIGN.spacing.md },
-          background: DESIGN.colors.white,
-          cornerRadius: DESIGN.radius.sm,
-          borderColor: DESIGN.colors.border,
-          borderWidth: 1,
-        });
-        card.layoutSizingHorizontal = 'FILL';
-
-        const numBadge = createFrame(card, 'Number', {
-          autoLayout: true,
-          layoutMode: 'HORIZONTAL',
-          spacing: 0,
-          padding: { top: 2, right: 6, bottom: 2, left: 6 },
-          cornerRadius: DESIGN.radius.sm,
-        });
-        createText(numBadge, String(idx + 1).padStart(2, '0'), {
-          fontSize: 10,
-          fontWeight: DESIGN.typography.weights.semibold,
-          color: DESIGN.colors.primary,
-        });
-
-        const textFrame = createFrame(card, 'Variant Details', {
-          autoLayout: true,
-          layoutMode: 'HORIZONTAL',
-          padding: { top: DESIGN.spacing.xs, right: DESIGN.spacing.sm, bottom: DESIGN.spacing.xs, left: DESIGN.spacing.sm },
-          cornerRadius: DESIGN.radius.sm,
-        });
-        textFrame.layoutSizingHorizontal = 'FILL';
-
-        const text = createText(textFrame, combo, {
-          fontSize: DESIGN.typography.sizes.sm,
-          fontWeight: DESIGN.typography.weights.regular,
-          color: DESIGN.colors.text,
-        });
-        text.layoutSizingHorizontal = 'FILL';
-      });
+  // ── 4. Layout and style of the component itself ──────────────────────────
+  if (specSource) {
+    const { autoLayout, appearance } = extractNodeSpecs(specSource);
+    const styleSection = await createDocSection(docContainer, 'Layout and style', sectionWidth);
+    let tabled = false;
+    try { tabled = renderLayoutTable(styleSection, selectedNode, extractNodeSpecs); } catch (_) { /* optional */ }
+    const layout = tabled ? [] : autoLayout.filter((r) => ['Width', 'Height', 'Gap', 'Padding'].includes(r.label));
+    const rows = layout.concat(appearance);
+    if (rows.length > 0) {
+      await createPropertyCards(styleSection, rows.map((r) => ({ label: r.label, value: r.value, icon: specIconForLabel(r.label) })), true);
+    } else if (!tabled) {
+      styleSection.remove();
     }
   }
 
-  // ── 4. Auto Layout (exclude Direction which is in Properties) ─────────────
-  if (specSource) {
-    const { autoLayout: alSpecs } = extractNodeSpecsWithIcons(specSource);
-    // Filter out Direction since it's already in Properties
-    const filteredSpecs = alSpecs.filter((spec: any) => !spec.label.includes('DIRECTION'));
-    if (filteredSpecs.length > 0) {
-      const alSection = await createDocSection(docContainer, 'Auto Layout', sectionWidth);
-      await createPropertyCards(alSection, filteredSpecs.map(s => ({ label: s.label, value: s.value })), true);
+  // ── Insights: token coverage, resizing, redlines ──────────────────────────
+  if (specSource && isSingleComponent) {
+    if (renderOptions?.includeHealth !== false) {
+      try { await renderHealthSection(docContainer, specSource, foundations, sectionWidth); } catch (_) { /* optional */ }
+    }
+    if (renderOptions?.includeResize === true) {
+      try { await renderResizeSection(docContainer, specSource, sectionWidth); } catch (_) { /* optional */ }
+    }
+    if (renderOptions?.includeRedlines === true) {
+      try { await renderRedlineSection(docContainer, specSource, sectionWidth); } catch (_) { /* optional */ }
     }
   }
 
-  // ── 5. Appearance ─────────────────────────────────────────────────────────
-  if (specSource) {
-    const { appearance: appSpecs } = extractNodeSpecs(specSource);
-    if (appSpecs.length > 0) {
-      const appSection = await createDocSection(docContainer, 'Appearance', sectionWidth);
-      await createPropertyCards(appSection, appSpecs.map(s => ({ label: s.label, value: s.value })), true);
-    }
+  // Contrast is audited once: a one-line summary goes in Accessibility, the
+  // full table closes the document.
+  let contrastAudit: ReturnType<typeof auditContrastSet> = null;
+  if (includeAccessibility && specSource && isSingleComponent) {
+    try { contrastAudit = auditContrastSet(selectedNode, specSource); } catch (_) { contrastAudit = null; }
   }
 
   // ── Per-component sections ────────────────────────────────────────────────
@@ -1154,128 +1022,33 @@ export async function renderFigmaPage(
       t.layoutSizingHorizontal = 'FILL';
     }
 
-    // ── 5. Anatomy (skip if already rendered for single component) ───────────
-    const anatomy: any[] = component.anatomy || [];
-    if (anatomy.length > 0 && !isSingleComponent) {
-      const anatomySection = await createDocSection(contentParent, 'Anatomy', sectionWidth);
-
-      if (selectedNode) {
-        createAnatomyDiagram(anatomySection, selectedNode, anatomy, sectionWidth);
+    // ── 5. Anatomy (single components render theirs above) ──────────────────
+    if (includeAnatomy && !isSingleComponent && component.id) {
+      const node = safeGet(() => nodesById.get(component.id));
+      if (node) {
+        const anatomySection = await createDocSection(contentParent, 'Anatomy', sectionWidth);
+        try {
+          renderAnatomy(anatomySection, node, sectionWidth, extractNodeSpecs);
+        } catch (_) { anatomySection.remove(); }
       }
+    }
 
-      // Anatomy list: card per part with number, name, type tag, description, spec chips
-      const anatomyList = createFrame(anatomySection, 'Anatomy List', {
-        autoLayout: true,
-        layoutMode: 'VERTICAL',
-        spacing: DESIGN.spacing.xs,
-      });
-      anatomyList.layoutSizingHorizontal = 'FILL';
-
-      anatomy.slice(0, 20).forEach((part, i) => {
-        const label = part.name || part.partName || '—';
-        const role = part.description || part.role || '';
-        const nodeType = (part.nodeType || '').toUpperCase();
-
-        const card = createFrame(anatomyList, `Anatomy ${i + 1}`, {
-          autoLayout: true,
-          layoutMode: 'HORIZONTAL',
-          spacing: DESIGN.spacing.md,
-          padding: { top: DESIGN.spacing.sm, right: DESIGN.spacing.md, bottom: DESIGN.spacing.sm, left: DESIGN.spacing.md },
-          background: DESIGN.colors.white,
-          cornerRadius: DESIGN.radius.sm,
-          borderColor: DESIGN.colors.border,
-          borderWidth: 1,
-        });
-        card.layoutSizingHorizontal = 'FILL';
-        card.counterAxisAlignItems = 'MIN';
-
-        // Number badge (left column)
-        const numBadge = createFrame(card, 'Num', {
-          autoLayout: true,
-          layoutMode: 'VERTICAL',
-          padding: { top: 2, right: 0, bottom: 0, left: 0 },
-        });
-        createText(numBadge, String(i + 1).padStart(2, '0'), {
-          fontSize: DESIGN.typography.sizes.xs,
-          fontWeight: DESIGN.typography.weights.bold,
-          color: DESIGN.colors.primary,
-          width: 20,
-        });
-
-        // Content column (right)
-        const content = createFrame(card, 'Content', {
-          autoLayout: true,
-          layoutMode: 'VERTICAL',
-          spacing: 4,
-        });
-        content.layoutSizingHorizontal = 'FILL';
-
-        // Name + type tag on same row
-        const nameRow = createFrame(content, 'Name Row', {
-          autoLayout: true,
-          layoutMode: 'HORIZONTAL',
-          spacing: DESIGN.spacing.xs,
-        });
-        nameRow.layoutSizingHorizontal = 'FILL';
-        nameRow.counterAxisAlignItems = 'CENTER';
-
-        const nameText = createText(nameRow, label, {
-          fontSize: DESIGN.typography.sizes.sm,
-          fontWeight: DESIGN.typography.weights.semibold,
-          color: DESIGN.colors.text,
-        });
-        nameText.layoutSizingHorizontal = 'FILL';
-        nameText.layoutSizingVertical = 'FILL';
-
-        if (nodeType) {
-          const typeTag = createFrame(nameRow, 'Type Tag', {
-            autoLayout: true,
-            layoutMode: 'HORIZONTAL',
-            spacing: 0,
-            padding: { top: 2, right: 6, bottom: 2, left: 6 },
-            background: { r: 0.93, g: 0.95, b: 0.99 },
-            cornerRadius: DESIGN.radius.sm,
-          });
-          createText(typeTag, nodeType, {
-            fontSize: 9,
-            fontWeight: DESIGN.typography.weights.medium,
-            color: DESIGN.colors.primary,
-          });
-        }
-
-        if (role) {
-          const roleFrame = createFrame(content, 'Role', {
-            autoLayout: true,
-            layoutMode: 'HORIZONTAL',
-            spacing: 0,
-          });
-          roleFrame.layoutSizingHorizontal = 'FILL';
-          const roleT = createText(roleFrame, role, {
-            fontSize: DESIGN.typography.sizes.xs,
-            fontWeight: DESIGN.typography.weights.regular,
-            color: DESIGN.colors.textSecondary,
-          });
-          roleT.layoutSizingHorizontal = 'FILL';
-        }
-
-        // Figma property chips
-        if (selectedNode) {
-          renderPartSpecs(content, part.nodeId, label, selectedNode);
-        }
-      });
-
-      if (anatomy.length > 20) {
-        createText(anatomySection, `+ ${anatomy.length - 20} more parts`, {
-          fontSize: DESIGN.typography.sizes.xs,
-          fontWeight: DESIGN.typography.weights.regular,
-          color: DESIGN.colors.textTertiary,
-        });
-      }
+    // ── 5b. Modes (per component; capped so large multi-component docs don't balloon) ──
+    if (renderOptions?.includeModes === true && !isSingleComponent && components.length <= 12 && component.id) {
+      try {
+        const compNode = safeGet(() => nodesById.get(component.id));
+        const compSpecSource = compNode
+          ? ((compNode as any).type === 'COMPONENT_SET'
+              ? (safeGet(() => (compNode as any).defaultVariant) || compNode)
+              : compNode)
+          : null;
+        if (compSpecSource) await renderModesSection(contentParent, compSpecSource, sectionWidth);
+      } catch (_) { /* skip on error */ }
     }
 
     // ── 6. Design Tokens ──────────────────────────────────────────────────────
     const bindings = component.tokenBindings;
-    if (bindings) {
+    if (bindings && !includeAnatomy) {
       const colorB: any[] = bindings.colors || [];
       const typoB: any[] = bindings.typography || [];
       const spacingB: any[] = bindings.spacing || [];
@@ -1401,93 +1174,39 @@ export async function renderFigmaPage(
     }
 
     const specDetails = extractDisplaySpecs(component);
-    if (specDetails.length > 0) {
+    if (specDetails.length > 0 && !includeAnatomy) {
       const specSection = await createDocSection(contentParent, 'Component Specifications', sectionWidth);
       await createPropertyGrid(specSection, specDetails, sectionWidth);
     }
 
     // ── 8. Usage ───────────────────────────────────────────────────────────────
+    // Only rendered when real usage guidance was extracted from the file —
+    // no generic per-component-type boilerplate is fabricated as a fallback.
     const guidelines = component.usageGuidelines || component.usage;
     const whenToUse: string[] = (guidelines?.when || guidelines?.whenToUse || []).slice(0, 12);
     const whenNotToUse: string[] = (guidelines?.whenNot || guidelines?.whenNotToUse || []).slice(0, 12);
+    const guidanceRole: string | undefined = guidelines?.guidanceRole;
+    const guidanceSources: string | undefined = guidelines?.guidanceSources;
 
-    // Generate dynamic usage guidelines based on component characteristics
-    function generateDynamicUsageGuides(comp: any): { whenToUse: string[]; whenNotToUse: string[] } {
-      const componentName = (comp.name || '').toLowerCase();
-      const hasVariants = (comp.variants && Object.keys(comp.variants).length > 0);
-      const isInteractive = componentName.includes('button') || componentName.includes('input') || componentName.includes('select') || componentName.includes('toggle') || componentName.includes('checkbox');
-      const isLayout = componentName.includes('container') || componentName.includes('section') || componentName.includes('card') || componentName.includes('list');
-      const isTypography = componentName.includes('heading') || componentName.includes('text') || componentName.includes('label') || componentName.includes('caption');
-      const isIcon = componentName.includes('icon') || componentName.includes('symbol');
-
-      const uses: string[] = [];
-      const notUses: string[] = [];
-
-      // Interactive components
-      if (isInteractive) {
-        uses.push('Use for user interactions and form inputs');
-        uses.push('Maintain consistent behavior across all instances');
-        uses.push('Apply appropriate disabled and loading states');
-        notUses.push('Do not use for non-interactive visual elements');
-        notUses.push('Do not bypass accessibility requirements');
-      }
-
-      // Layout components
-      if (isLayout) {
-        uses.push('Use as containers for organizing content');
-        uses.push('Maintain proper spacing and padding for content');
-        uses.push('Use responsive properties for different screen sizes');
-        notUses.push('Do not force content into inappropriate containers');
-        notUses.push('Do not override internal spacing and alignment');
-      }
-
-      // Typography components
-      if (isTypography) {
-        uses.push('Use for consistent text styling across the product');
-        uses.push('Apply hierarchy for improved readability');
-        uses.push('Maintain proper line heights and letter spacing');
-        notUses.push('Do not use for styled text that needs custom formatting');
-        notUses.push('Do not modify typography properties arbitrarily');
-      }
-
-      // Icon components
-      if (isIcon) {
-        uses.push('Use to enhance UI with visual clarity and recognition');
-        uses.push('Ensure icons have sufficient size for visibility');
-        uses.push('Apply consistent color treatment across instances');
-        notUses.push('Do not use oversized icons in dense layouts');
-        notUses.push('Do not modify icon structure or core shape');
-      }
-
-      // Components with variants
-      if (hasVariants) {
-        uses.push('Leverage variants to adapt to different contexts');
-        uses.push('Select appropriate variant for each use case');
-        uses.push('Ensure variant changes do not break layout');
-        notUses.push('Do not combine multiple variant states inappropriately');
-        notUses.push('Do not create new variants; use existing ones');
-      }
-
-      // General guidelines
-      uses.push('Follow design system documentation and standards');
-      uses.push('Test across different viewport sizes and devices');
-      notUses.push('Do not ignore component constraints and limitations');
-      notUses.push('Do not detach instances unnecessarily');
-
-      return { whenToUse: uses, whenNotToUse: notUses };
-    }
-
-    // Add default usage guidelines if needed
-    if (whenToUse.length === 0) {
-      const dynamicGuides = generateDynamicUsageGuides(component);
-      whenToUse.push(...dynamicGuides.whenToUse.slice(0, 12));
-    }
-    if (whenNotToUse.length === 0) {
-      const dynamicGuides = generateDynamicUsageGuides(component);
-      whenNotToUse.push(...dynamicGuides.whenNotToUse.slice(0, 12));
-    }
-
+    if (whenToUse.length > 0 || whenNotToUse.length > 0) {
     const guidelineSection = await createDocSection(contentParent, 'Usage', sectionWidth);
+
+    // Provenance caption — make clear this is general, category-level guidance
+    // for the inferred role, not measured facts about this specific component.
+    if (guidanceRole) {
+      const caption = createText(
+        guidelineSection,
+        `General guidance for ${guidanceRole} components — not derived from this file`,
+        {
+          fontSize: DESIGN.typography.sizes.xs,
+          fontWeight: DESIGN.typography.weights.medium,
+          color: DESIGN.colors.textSecondary,
+        }
+      );
+      caption.textAutoResize = 'HEIGHT';
+      caption.layoutSizingHorizontal = 'FILL';
+    }
+
     const columnsRow = createFrame(guidelineSection, 'Usage Columns', {
       autoLayout: true,
       layoutMode: 'HORIZONTAL',
@@ -1510,7 +1229,9 @@ export async function renderFigmaPage(
     for (const item of whenToUse) {
       if (item) {
         const t = createText(doCol, `• ${item}`, { fontSize: DESIGN.typography.sizes.xs, fontWeight: DESIGN.typography.weights.regular, color: DESIGN.colors.text });
+        t.textAutoResize = 'HEIGHT';
         t.layoutSizingHorizontal = 'FILL';
+        t.layoutSizingVertical = 'HUG';
       }
     }
 
@@ -1529,112 +1250,140 @@ export async function renderFigmaPage(
     for (const item of whenNotToUse) {
       if (item) {
         const t = createText(dontCol, `• ${item}`, { fontSize: DESIGN.typography.sizes.xs, fontWeight: DESIGN.typography.weights.regular, color: DESIGN.colors.text });
+        t.textAutoResize = 'HEIGHT';
         t.layoutSizingHorizontal = 'FILL';
+        t.layoutSizingVertical = 'HUG';
       }
     }
 
-    // ── 8. Best Practices (Dos & Donts) ────────────────────────────────────────
-    const dos: string[] = component.usage?.dos || [];
-    const donts: string[] = component.usage?.donts || [];
-
-    if (dos.length > 0 || donts.length > 0) {
-      const practicesSection = await createDocSection(contentParent, 'Best Practices', sectionWidth);
-      const practicesRow = createFrame(practicesSection, 'Practices Columns', {
-        autoLayout: true,
-        layoutMode: 'HORIZONTAL',
-        spacing: DESIGN.spacing.md,
+    // Source note — cite the references the general guidance is based on.
+    if (guidanceSources) {
+      const src = createText(guidelineSection, `Based on ${guidanceSources}`, {
+        fontSize: DESIGN.typography.sizes.xs,
+        fontWeight: DESIGN.typography.weights.regular,
+        color: DESIGN.colors.textTertiary,
       });
-      practicesRow.layoutSizingHorizontal = 'FILL';
-
-      // Dos column
-      if (dos.length > 0) {
-        const dosCol = createFrame(practicesRow, 'Dos', {
-          autoLayout: true,
-          layoutMode: 'VERTICAL',
-          spacing: DESIGN.spacing.xs,
-          padding: DESIGN.spacing.md,
-          background: { r: 0.94, g: 0.99, b: 0.96 },
-          borderColor: DESIGN.colors.success,
-          borderWidth: 1,
-          cornerRadius: DESIGN.radius.sm,
-        });
-        dosCol.layoutSizingHorizontal = 'FILL';
-        createText(dosCol, '✓  Do', { fontSize: DESIGN.typography.sizes.sm, fontWeight: DESIGN.typography.weights.semibold, color: DESIGN.colors.success });
-        for (const item of dos) {
-          if (item) {
-            const t = createText(dosCol, `• ${item}`, { fontSize: DESIGN.typography.sizes.xs, fontWeight: DESIGN.typography.weights.regular, color: DESIGN.colors.text });
-            t.layoutSizingHorizontal = 'FILL';
-          }
-        }
-      }
-
-      // Donts column
-      if (donts.length > 0) {
-        const dontsCol = createFrame(practicesRow, 'Donts', {
-          autoLayout: true,
-          layoutMode: 'VERTICAL',
-          spacing: DESIGN.spacing.xs,
-          padding: DESIGN.spacing.md,
-          background: { r: 1, g: 0.94, b: 0.94 },
-          borderColor: { r: 0.9, g: 0.2, b: 0.2 },
-          borderWidth: 1,
-          cornerRadius: DESIGN.radius.sm,
-        });
-        dontsCol.layoutSizingHorizontal = 'FILL';
-        createText(dontsCol, '✕  Don\'t', { fontSize: DESIGN.typography.sizes.sm, fontWeight: DESIGN.typography.weights.semibold, color: { r: 0.9, g: 0.1, b: 0.1 } });
-        for (const item of donts) {
-          if (item) {
-            const t = createText(dontsCol, `• ${item}`, { fontSize: DESIGN.typography.sizes.xs, fontWeight: DESIGN.typography.weights.regular, color: DESIGN.colors.text });
-            t.layoutSizingHorizontal = 'FILL';
-          }
-        }
-      }
+      src.textAutoResize = 'HEIGHT';
+      src.layoutSizingHorizontal = 'FILL';
+    }
     }
 
     // ── 9. Accessibility ───────────────────────────────────────────────────────
+    // Only fields actually inferred from the component (name-based role
+    // detection, real variant states, real contrast checks) are shown — no
+    // generic boilerplate (e.g. a hardcoded ARIA attribute list, a fixed
+    // WCAG contrast ratio) is presented as fact for every component.
     const a11y = component.accessibility || component.accessibilityNotes;
-    const a11ySection = await createDocSection(contentParent, 'Accessibility', sectionWidth);
     const a11yProps: Array<{ label: string; value: string }> = [];
 
-    // Collect accessibility data
     const role = a11y?.role;
     const keyboard = a11y?.keyboardInteraction || a11y?.interactionClarity;
     const aria: string[] = a11y?.ariaAttributes || [];
-    const focusable = a11y?.focusable !== undefined ? (a11y.focusable ? 'Yes' : 'No') : '';
-    const screenReader = a11y?.screenReaderText || a11y?.screenReaderHint || '';
-    const wcag = a11y?.wcagLevel || a11y?.wcagCompliance || 'AA';
-    const contrast = a11y?.contrastRatio || a11y?.colorContrast || '4.5:1 (normal text), 3:1 (large text)';
-    const focusIndicator = a11y?.focusIndicator || a11y?.focusStyle || '2px solid outline';
-    const motionReducing = a11y?.motionReducing || a11y?.reducedMotion !== undefined ? 'Supported' : 'Consider prefers-reduced-motion';
-    const semanticHTML = a11y?.semanticHTML || 'Use semantic HTML elements';
-    const labelAssociation = a11y?.labelAssociation || 'Labels properly associated with form fields';
-    const altText = a11y?.altText || 'Descriptive alt text for images';
-    const errorHandling = a11y?.errorHandling || 'Clear error messages and recovery instructions';
+    const contrast = a11y?.contrast;
+    const FOCUSABLE_ROLES = ['button', 'link', 'input', 'checkbox', 'radio', 'listitem'];
 
-    // WCAG 2.1 Criteria
-    if (role) a11yProps.push({ label: 'ARIA role', value: String(role) });
-    if (focusable) a11yProps.push({ label: 'Focusable', value: focusable });
-
-    a11yProps.push({ label: 'Keyboard interaction', value: keyboard || 'Tab: focus | Enter/Space: activate | Esc: close' });
-    a11yProps.push({ label: 'Focus indicator', value: String(focusIndicator) });
-
-    if (aria.length > 0) {
-      a11yProps.push({ label: 'ARIA attributes', value: aria.slice(0, 10).join('\n') });
-    } else {
-      a11yProps.push({ label: 'ARIA attributes', value: 'aria-label, aria-describedby, aria-expanded, aria-disabled' });
+    if (role && role !== 'unknown') {
+      a11yProps.push({ label: 'ARIA role', value: String(role) });
+      a11yProps.push({ label: 'Focusable', value: FOCUSABLE_ROLES.includes(role) ? 'Yes' : 'No' });
     }
 
-    a11yProps.push({ label: 'Screen reader', value: screenReader || 'Announced clearly with context' });
-    a11yProps.push({ label: 'WCAG 2.1 target', value: wcag });
-    a11yProps.push({ label: 'Color contrast', value: String(contrast) });
-    a11yProps.push({ label: 'Reduced motion', value: motionReducing });
-    a11yProps.push({ label: 'Semantic HTML', value: semanticHTML });
-    a11yProps.push({ label: 'Label association', value: labelAssociation });
-    a11yProps.push({ label: 'Alternative text', value: altText });
-    a11yProps.push({ label: 'Error handling', value: errorHandling });
+    // Accessible name source — real, derived from anatomy: the first part
+    // whose layer name reads as a text role (same inference the Anatomy
+    // section itself uses).
+    const namePart = (component.anatomy || []).find((p: any) =>
+      inferAnatomyRole(p.name || p.partName || '') === 'text'
+    );
+    if (namePart) {
+      a11yProps.push({ label: 'Accessible name', value: `From "${namePart.name || namePart.partName}" text layer` });
+    }
 
-    await createPropertyGrid(a11ySection, a11yProps, sectionWidth);
+    // Interactive states — real, from extracted variants (handles both
+    // string[] and {name, description}[] shapes across the two pipelines).
+    const stateList: string[] = (component.states || [])
+      .map((s: any) => (typeof s === 'string' ? s : s?.name))
+      .filter(Boolean);
+    if (stateList.length > 0) {
+      a11yProps.push({ label: 'States', value: stateList.slice(0, 10).join(', ') });
+    }
+
+    if (keyboard) a11yProps.push({ label: 'Keyboard interaction', value: keyboard });
+    // ARIA attributes — show the full set applicable to the inferred role, each
+    // with a note on when it applies, so engineers have the complete menu.
+    // Falls back to the state-derived subset when the role is unknown.
+    const possibleAria = role && role !== 'unknown' ? possibleAriaAttributes(role as any) : [];
+    if (possibleAria.length > 0) {
+      a11yProps.push({ label: 'ARIA attributes', value: possibleAria.join('\n') });
+    } else if (aria.length > 0) {
+      a11yProps.push({ label: 'ARIA attributes', value: aria.slice(0, 10).join('\n') });
+    }
+    if (contrastAudit) a11yProps.push({ label: 'Text contrast', value: contrastAudit.summary });
+    else if (contrast) a11yProps.push({ label: 'Color contrast', value: String(contrast) });
+
+    // ── Additional engineer-facing guidance ─────────────────────────────────
+    // All rows below are derived from the same real signals used above (the
+    // inferred role, the anatomy, the component's own dimensions) — no fixed
+    // per-component boilerplate is presented as fact.
+
+    // Recommended native HTML element for the inferred role. Native elements
+    // ship correct semantics, focus behaviour and keyboard handling for free,
+    // so this is what an engineer should reach for before adding ARIA.
+    const SEMANTIC_ELEMENT: Record<string, string> = {
+      button:   '<button>',
+      link:     '<a href="…">',
+      input:    '<input> or <textarea>',
+      checkbox: '<input type="checkbox">',
+      radio:    '<input type="radio"> within a named group',
+      listitem: '<li> (or role="option" inside a listbox)',
+    };
+    if (role && SEMANTIC_ELEMENT[role]) {
+      a11yProps.push({ label: 'Semantic element', value: SEMANTIC_ELEMENT[role] });
+    }
+
+    // Accessible name fallback — only when no text layer was found to source
+    // the name from. An interactive control with no visible label MUST expose
+    // one programmatically, or screen readers announce it as unlabelled.
+    if (!namePart && role && role !== 'unknown') {
+      a11yProps.push({
+        label: 'Accessible name',
+        value: 'No text layer detected — provide via aria-label or aria-labelledby',
+      });
+    }
+
+    // Focus indicator — a visible focus style is required for any focusable
+    // control (WCAG 2.4.7 Focus Visible). Surfaced only for focusable roles.
+    if (role && FOCUSABLE_ROLES.includes(role)) {
+      a11yProps.push({
+        label: 'Focus indicator',
+        value: 'Must have a visible focus style (WCAG 2.4.7); do not remove the focus outline',
+      });
+    }
+
+    // Touch target size — real, measured from the component's own dimensions.
+    // WCAG 2.5.8 (AA) asks for at least 24×24 CSS px; 44×44 is the stronger
+    // 2.5.5 (AAA) / common mobile guideline.
+    const dims = component.layoutProperties?.dimensions;
+    if (role && role !== 'unknown' && dims && dims.width && dims.height) {
+      const w = Math.round(dims.width);
+      const h = Math.round(dims.height);
+      const minSide = Math.min(w, h);
+      const verdict =
+        minSide >= 44 ? 'meets 44×44 (WCAG 2.5.5 AAA)'
+        : minSide >= 24 ? 'meets 24×24 (WCAG 2.5.8 AA); below 44×44 AAA'
+        : 'below WCAG 2.5.8 minimum of 24×24 — enlarge the target';
+      a11yProps.push({ label: 'Target size', value: `${w}×${h}px — ${verdict}` });
+    }
+
+    if (includeAccessibility && a11yProps.length > 0) {
+      const a11ySection = await createDocSection(contentParent, 'Accessibility', sectionWidth, 'Inferred role, keyboard and screen reader guidance. Review before shipping.');
+      await createPropertyGrid(a11ySection, a11yProps, sectionWidth);
+    }
   }
 
+  if (contrastAudit) {
+    try { await renderContrastSection(docContainer, contrastAudit, sectionWidth); } catch (_) { /* optional */ }
+  }
+
+  placeDocFarRight(currentPage, docContainer);
+  focusViewportOnDoc(currentPage, docContainer);
   return currentPage.id;
 }

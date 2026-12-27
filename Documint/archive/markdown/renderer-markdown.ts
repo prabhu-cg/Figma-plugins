@@ -114,11 +114,16 @@ export function renderMarkdown(manifest: RootManifest): string {
         parts.push('');
       }
 
-      if (comp.usageGuidelines) {
+      const hasUsageGuidelines = comp.usageGuidelines && (
+        comp.usageGuidelines.when?.length > 0 ||
+        comp.usageGuidelines.whenNot?.length > 0 ||
+        comp.usageGuidelines.antiPatterns?.length > 0
+      );
+      if (hasUsageGuidelines) {
         parts.push('#### Usage Guidelines\n');
-        if (comp.usageGuidelines.when) parts.push(`**When to use:** ${comp.usageGuidelines.when}`);
-        if (comp.usageGuidelines.whenNot) parts.push(`**When not to use:** ${comp.usageGuidelines.whenNot}`);
-        if (comp.usageGuidelines.antiPatterns && comp.usageGuidelines.antiPatterns.length > 0) {
+        if (comp.usageGuidelines.when?.length > 0) parts.push(`**When to use:** ${comp.usageGuidelines.when}`);
+        if (comp.usageGuidelines.whenNot?.length > 0) parts.push(`**When not to use:** ${comp.usageGuidelines.whenNot}`);
+        if (comp.usageGuidelines.antiPatterns?.length > 0) {
           parts.push(`**Anti-patterns:**`);
           comp.usageGuidelines.antiPatterns.forEach((ap) => parts.push(`- ${ap}`));
         }

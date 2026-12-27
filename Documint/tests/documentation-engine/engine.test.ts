@@ -73,7 +73,7 @@ describe('Documentation Engine', () => {
       expect(component.anatomy.length).toBeGreaterThan(0);
     });
 
-    it('should generate markdown output', async () => {
+    it('should produce component documentation', async () => {
       const mockComponent = {
         id: 'comp-1',
         type: 'COMPONENT',
@@ -86,15 +86,13 @@ describe('Documentation Engine', () => {
         boundVariables: {},
       };
 
-      const result = await generateComponentDocumentation(
-        [mockComponent],
-        { exportMarkdown: true }
-      );
+      const result = await generateComponentDocumentation([mockComponent]);
 
-      expect(result.markdown).toBeDefined();
-      expect(result.markdown!).toContain('# Button – Primary');
-      expect(result.markdown!).toContain('## Description');
-      expect(result.markdown!).toContain('## Anatomy');
+      expect(result.valid).toBe(true);
+      const comp = result.components![0];
+      expect(comp.name).toBe('Button/Primary');
+      expect(comp.description).toBe('Primary action button');
+      expect(comp.anatomy.length).toBeGreaterThan(0);
     });
 
   });
@@ -132,7 +130,7 @@ describe('Documentation Engine', () => {
   });
 
   describe('Naming Convention Parsing', () => {
-    it('should normalize component names with slashes', async () => {
+    it('should preserve slashed component names', async () => {
       const mockComponent = {
         id: 'comp-1',
         type: 'COMPONENT',
@@ -143,9 +141,10 @@ describe('Documentation Engine', () => {
         boundVariables: {},
       };
 
-      const result = await generateComponentDocumentation([mockComponent], { exportMarkdown: true });
+      const result = await generateComponentDocumentation([mockComponent]);
 
-      expect(result.markdown).toContain('# Button – Primary – Large');
+      expect(result.valid).toBe(true);
+      expect(result.components![0].name).toBe('Button/Primary/Large');
     });
   });
 

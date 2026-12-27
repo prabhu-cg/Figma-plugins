@@ -1,12 +1,11 @@
 /// <reference types="@figma/plugin-typings" />
 
 import { generateDocumentation } from './controller';
-import { categorizePages } from './filter/page-detection';
 import type { UiToPluginMessage, PluginToUiMessage } from '@/types/messages';
 
-figma.showUI(__html__, { width: 400, height: 464 });
+figma.showUI(__html__, { width: 640, height: 500, themeColors: true });
 
-figma.on('selectionchange', () => {
+function postSelection() {
   const selectedNames = figma.currentPage.selection
     .map((node: any) => node.name)
     .filter(Boolean);
@@ -16,48 +15,32 @@ figma.on('selectionchange', () => {
     count: figma.currentPage.selection.length,
     selectedNames,
   } as PluginToUiMessage);
-});
-
-function sendDetectedPages() {
-  const allPages = figma.root.children;
-  const pageNames = allPages.map((p: any) => p.name);
-  const detectedPages = categorizePages(pageNames);
-  console.log('Plugin: Sending PAGES_DETECTED:', {
-    core: detectedPages.core,
-    icons: detectedPages.icons,
-    examples: detectedPages.examples,
-    other: detectedPages.other,
-  });
-  figma.ui.postMessage({ type: 'PAGES_DETECTED', detectedPages } as PluginToUiMessage);
 }
+
+figma.on('selectionchange', postSelection);
+
+// Drawing can't be interrupted, so a cancelled run's spec is removed when it ends.
+let cancelled = false;
 
 figma.ui.onmessage = async (msg: UiToPluginMessage) => {
   if (msg.type === 'READY') {
-    const selectedNames = figma.currentPage.selection
-      .map((node: any) => node.name)
-      .filter(Boolean);
-
-    figma.ui.postMessage({
-      type: 'SELECTION_CHANGED',
-      count: figma.currentPage.selection.length,
-      selectedNames,
-    } as PluginToUiMessage);
-
-    sendDetectedPages();
+    postSelection();
+    const theme = await figma.clientStorage.getAsync('documint.theme');
+    if (theme) figma.ui.postMessage({ type: 'THEME', theme } as PluginToUiMessage);
   }
 
-  if (msg.type === 'REQUEST_PAGES') {
-    sendDetectedPages();
+  if (msg.type === 'SET_THEME') {
+    await figma.clientStorage.setAsync('documint.theme', msg.theme);
   }
 
   if (msg.type === 'CANCEL') {
-    // Generation can't be interrupted mid-flight in a Figma plugin worker,
-    // but we acknowledge the cancel so the UI can reset immediately.
-    console.log('Plugin: generation cancelled by user');
+    cancelled = true;
   }
 
   if (msg.type === 'GENERATE') {
-    console.log('GENERATE received with options:', msg.options);
+    cancelled = false;
+    const page = figma.currentPage;
+    const before = new Set(page.children.map((n) => n.id));
     try {
       const result = await generateDocumentation(
         figma.currentPage.selection,
@@ -73,15 +56,13 @@ figma.ui.onmessage = async (msg: UiToPluginMessage) => {
         }
       );
 
-      // For full-system mode, use "fulldesign" as filename, otherwise use selected component names
-      let selectedNames: string[] = [];
-      if (msg.options?.markdownMode === 'full-system') {
-        selectedNames = ['fulldesign'];
-      } else {
-        selectedNames = figma.currentPage.selection
-          .map((node: any) => node.name)
-          .filter(Boolean);
+      if (cancelled) {
+        page.children.filter((n) => !before.has(n.id) && n.name.endsWith(' — Specs')).forEach((n) => n.remove());
       }
+
+      const selectedNames = figma.currentPage.selection
+        .map((node: any) => node.name)
+        .filter(Boolean);
 
       figma.ui.postMessage({ type: 'COMPLETE', result, selectedNames } as PluginToUiMessage);
     } catch (err) {
@@ -94,6 +75,6 @@ figma.ui.onmessage = async (msg: UiToPluginMessage) => {
 
   if (msg.type === 'NAVIGATE_TO_PAGE') {
     const page = figma.root.children.find((p: any) => p.id === msg.pageId);
-    if (page) figma.currentPage = page as PageNode;
+    if (page) await figma.setCurrentPageAsync(page as PageNode);
   }
 };

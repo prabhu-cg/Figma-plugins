@@ -74,11 +74,6 @@ function toRawComponent(node: any, providedPageName?: string): RawComponentNode 
     boundVariables: node.boundVariables ?? {},
   };
 
-  // Debug first few components
-  if ((result.name === 'Activity' || result.name === 'Airplay')) {
-    console.log(`toRawComponent: ${result.name}, provided="${providedPageName}", resolved="${resolvedPageName}", result.pageName="${result.pageName}"`);
-  }
-
   return result;
 }
 
@@ -87,27 +82,12 @@ export function extractComponents(selection: readonly any[], componentIdToPageNa
   const variantsByComponentId: Record<string, RawVariantNode[]> = {};
   const processed = new Set<string>();
 
-  // Debug: log the page name map
-  if (componentIdToPageName && Object.keys(componentIdToPageName).length > 0) {
-    const sampleEntries = Object.entries(componentIdToPageName).slice(0, 5);
-    console.log('extractComponents - componentIdToPageName map size:', Object.keys(componentIdToPageName).length);
-    console.log('extractComponents - sample entries:', sampleEntries.map(([id, name]) => `${id.slice(0, 8)}...="${name}"`));
-  } else {
-    console.log('extractComponents - componentIdToPageName is empty or undefined');
-  }
-
-  // Debug: log selection info
-  console.log('extractComponents - selection size:', selection.length);
-
   function processNode(node: any, isVariantChild: boolean = false): void {
     if (!node || processed.has(node.id)) return;
 
     if (node.type === 'COMPONENT_SET') {
       processed.add(node.id);
       const pageName = componentIdToPageName?.[node.id];
-      if (components.length < 3) {
-        console.log(`COMPONENT_SET: ${node.name}, id=${node.id}, pageName from map="${pageName}"`);
-      }
       components.push(toRawComponent(node, pageName));
       variantsByComponentId[node.id] = (node.children as any[] ?? [])
         .filter((c: any) => c.type === 'COMPONENT')

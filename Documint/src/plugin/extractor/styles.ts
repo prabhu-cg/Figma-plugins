@@ -1,15 +1,15 @@
 import type { RawColorStyle, RawTextStyle, RawEffectStyle, RawGridStyle } from '@/types/raw';
 
-export function extractColorStyles(): RawColorStyle[] {
-  return (figma.getLocalPaintStyles() as any[]).map((s: any) => ({
+export async function extractColorStyles(): Promise<RawColorStyle[]> {
+  return ((await figma.getLocalPaintStylesAsync()) as any[]).map((s: any) => ({
     id: s.id as string,
     name: s.name as string,
     paints: s.paints,
   }));
 }
 
-export function extractTextStyles(): RawTextStyle[] {
-  return (figma.getLocalTextStyles() as any[]).map((s: any) => ({
+export async function extractTextStyles(): Promise<RawTextStyle[]> {
+  return ((await figma.getLocalTextStylesAsync()) as any[]).map((s: any) => ({
     id: s.id as string,
     name: s.name as string,
     fontName: s.fontName,
@@ -21,18 +21,18 @@ export function extractTextStyles(): RawTextStyle[] {
   }));
 }
 
-export function extractEffectStyles(): RawEffectStyle[] {
-  return (figma.getLocalEffectStyles() as any[]).map((s: any) => ({
+export async function extractEffectStyles(): Promise<RawEffectStyle[]> {
+  return ((await figma.getLocalEffectStylesAsync()) as any[]).map((s: any) => ({
     id: s.id as string,
     name: s.name as string,
     effects: s.effects,
   }));
 }
 
-export function extractGridStyles(): RawGridStyle[] {
-  return (figma.getLocalGridStyles() as any[]).map((s: any) => ({
+export async function extractGridStyles(): Promise<RawGridStyle[]> {
+  return ((await figma.getLocalGridStylesAsync()) as any[]).map((s: any) => ({
     id: s.id as string,
     name: s.name as string,
-    grids: s.grids,
+    grids: s.layoutGrids,
   }));
 }
