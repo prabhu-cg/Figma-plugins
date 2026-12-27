@@ -83,7 +83,6 @@ The window images are browser renders of the built plugin UI with a sample selec
 ## Decide before publishing
 
 - **Name:** "Documint" is already used by a document-generation service (documint.me). Check you are comfortable with that, or rename.
-- **License:** the README says MIT, but the repository has no `LICENSE` file. Add one with the copyright name you want.
 - **Playground file:** optional. Figma suggests one with a sample component.
 
 ## Validation done
